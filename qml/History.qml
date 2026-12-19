@@ -1,0 +1,100 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import "."
+
+Rectangle {
+    id: root
+    required property var session
+    readonly property bool tight: width < 460
+    readonly property var channels: [
+        { key: "cpu", label: "CPU Tctl", tint: Jade.mint },
+        { key: "igpu", label: "Radeon 680M", tint: Jade.blue },
+        { key: "dgpu", label: "RX 7700S", tint: Jade.amber }
+    ]
+    implicitHeight: tight ? 230 : 296
+    radius: 10
+    color: Jade.panel
+    border.color: Jade.line
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: root.tight ? 14 : 20
+        spacing: 14
+        Row {
+            Layout.fillWidth: true
+            spacing: 0
+            Repeater {
+                model: root.channels
+                ColumnLayout {
+                    id: seriesLabel
+                    required property var modelData
+                    width: parent.width / 3
+                    spacing: 5
+                    Row {
+                        spacing: 6
+                        Rectangle {
+                            width: 7; height: 7; radius: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: seriesLabel.modelData.tint
+                        }
+                        Text {
+                            text: seriesLabel.modelData.label
+                            font.pixelSize: root.tight ? 11 : 13
+                            color: Jade.muted
+                        }
+                    }
+                    Text {
+                        text: root.session.sample[seriesLabel.modelData.key] + " °C"
+                        font.pixelSize: root.tight ? 21 : 28
+                        font.weight: Font.DemiBold
+                        color: seriesLabel.modelData.tint
+                    }
+                }
+            }
+        }
+        Canvas {
+            id: plot
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            property var points: root.session.history
+            onPointsChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                const w = width - 1, h = height - 26, left = 28
+                if (w <= left || h < 1 || points.length < 2) return
+                const start = points[0].ms, end = points[points.length - 1].ms
+                const x = t => left + (t - start) / Math.max(1, end - start) * (w - left)
+                const y = v => 7 + h * (80 - v) / 50
+                ctx.font = "11px sans-serif"
+                ctx.fillStyle = "#a6beb4"
+                ctx.strokeStyle = "#2e423b"
+                ctx.lineWidth = 1
+                for (let t = 30; t <= 80; t += 10) {
+                    ctx.fillText(t + "°", 0, y(t) + 4)
+                    ctx.beginPath()
+                    ctx.moveTo(left, y(t))
+                    ctx.lineTo(w, y(t))
+                    ctx.stroke()
+                }
+                ctx.fillText("−" + Math.round((end - start) / 1000) + " s", left, height - 1)
+                ctx.fillText("Now", w - 25, height - 1)
+                ctx.lineWidth = 2
+                ctx.lineJoin = "round"
+                for (const series of root.channels) {
+                    ctx.beginPath()
+                    ctx.strokeStyle = series.tint.toString()
+                    let drawing = false
+                    for (const p of points) {
+                        if (!Number.isFinite(p[series.key])) { drawing = false; continue }
+                        if (!drawing) ctx.moveTo(x(p.ms), y(p[series.key]))
+                        else ctx.lineTo(x(p.ms), y(p[series.key]))
+                        drawing = true
+                    }
+                    ctx.stroke()
+                }
+            }
+        }
+    }
+}
