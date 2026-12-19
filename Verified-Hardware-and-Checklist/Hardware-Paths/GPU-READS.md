@@ -8,25 +8,56 @@ These paths were used for the graphics page:
 /sys/bus/pci/devices/0000:03:00.0/smartshift_dgpu_power
 
 ## HYBRID/SAG
-# Primary ASUS MUX read (1 = Hybrid, 0 = Ultimate)
-cat /sys/devices/platform/asus-nb-wmi/gpu_mux_mode
 
-# One-liner with label
-[ "$(cat /sys/devices/platform/asus-nb-wmi/gpu_mux_mode)" = "1" ] && echo "Hybrid" || echo "Ultimate"
+### Configured ASUS MUX mode
 
-# 1 = iGPU drives panel (Hybrid), 0 = dGPU drives panel (Ultimate)
-cat /sys/bus/pci/devices/0000:78:00.0/boot_vga
+Read `gpu_mux_mode` directly. A mode change requires a reboot. If the read fails or returns an unexpected value, report `Unknown`. Keep the live panel reading separate.
 
-# other
+```bash
+mux=$(cat /sys/devices/platform/asus-nb-wmi/gpu_mux_mode 2>/dev/null) || mux=unknown
+case "$mux" in
+  1) echo Hybrid ;;
+  0) echo Ultimate ;;
+  *) echo Unknown ;;
+esac
+```
+
+### Internal display
+
+Check the eDP connectors on both PCI devices, even if the MUX read failed. A single connected, enabled, powered-on connector indicates the GPU that DRM reports for the panel. If the readings conflict, are incomplete, or show no active panel, report `Unknown`. Recheck after a display switch settles. This observation alone cannot confirm that SAG is enabled.
+
+```bash
+panel_gpu=
+uncertain=0
 for gpu in 0000:78:00.0 0000:03:00.0; do
   for panel in /sys/bus/pci/devices/"$gpu"/drm/card*/card*-eDP-*; do
     [ -d "$panel" ] || continue
-    printf '%s  %s  %s  %s  %s\n' "$gpu" "${panel##*/}" \
-      "$(cat "$panel/status" 2>/dev/null || echo unknown)" \
-      "$(cat "$panel/enabled" 2>/dev/null || echo unknown)" \
-      "$(cat "$panel/dpms" 2>/dev/null || echo unknown)"
+    status=$(cat "$panel/status" 2>/dev/null) || status=unknown
+    enabled=$(cat "$panel/enabled" 2>/dev/null) || enabled=unknown
+    dpms=$(cat "$panel/dpms" 2>/dev/null) || dpms=unknown
+    printf '%s  %s  %s  %s  %s\n' "$gpu" "${panel##*/}" "$status" "$enabled" "$dpms"
+    case "$status/$enabled/$dpms" in
+      connected/enabled/On)
+        [ -z "$panel_gpu" ] || uncertain=1
+        panel_gpu=$gpu ;;
+      disconnected/disabled/Off|disconnected/disabled/On|connected/disabled/Off) ;;
+      *) uncertain=1 ;;
+    esac
   done
 done
+[ "$uncertain" -eq 0 ] || panel_gpu=
+printf 'Panel GPU: %s\n' "${panel_gpu:-Unknown}"
+```
+
+`0000:78:00.0` is the Radeon 680M. `0000:03:00.0` is the RX 7700S.
+
+### Boot VGA diagnostic
+
+`boot_vga` identifies the default VGA device. Never use it as a fallback for the configured MUX mode or the current panel owner.
+
+```bash
+cat /sys/bus/pci/devices/0000:78:00.0/boot_vga
+```
 
 ## Clocks/Voltage:
 # iGPU shader/core clock:
