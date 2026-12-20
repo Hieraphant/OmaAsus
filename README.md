@@ -10,29 +10,24 @@ This branch is a desktop experiment for the ASUS TUF A16 FA617NT on Plasma 6. Ru
 
 ## Build on Kubuntu with Plasma 6
 
-Use Qt 6.5 or later. For native Wayland placement use LayerShellQt 6.3 or later. The package names below target Kubuntu 26.04. Install missing build and runtime packages once. Skip the distro Rust packages if a current Rust toolchain is already installed.
+On Kubuntu 26.04, follow [BUILD.md](Install-Build-Directions/Cuurent/BUILD.md) for packages, compilation, tests and a local archive. Use [INSTALL.md](Install-Build-Directions/Cuurent/INSTALL.md) for the optional Plasma menu entry, updates and removal. The harness needs Qt 6.5 or later. Native Wayland placement uses LayerShellQt 6.3 or later.
+
+With the dependencies installed, you can run directly from a fresh checkout as your normal desktop user.
 
 ```bash
-sudo apt install build-essential cmake ninja-build cargo rustc \
-  qt6-base-dev qt6-declarative-dev qt6-wayland qt6-svg-plugins \
-  qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript \
-  qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-controls \
-  qml6-module-qtquick-layouts qml6-module-qtquick-templates \
-  liblayershellqtinterface-dev libkf6globalaccel-dev
+(
+    set -e
+    git clone --single-branch --branch Qt-Harness \
+        https://github.com/Hieraphant/OmaAsus.git "$HOME/OmaAsus-Qt"
+    cd "$HOME/OmaAsus-Qt"
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DBUILD_TESTING=ON
+    cmake --build build --parallel 4
+    ctest --test-dir build --output-on-failure
+    ./build/omaasus-qt
+)
 ```
 
-From a fresh checkout, build as your normal desktop user.
-
-```bash
-git clone --single-branch --branch Qt-Harness https://github.com/Hieraphant/OmaAsus.git OmaAsus-Qt
-cd OmaAsus-Qt
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-./build/omaasus-qt
-```
-
-For an existing checkout on this branch, start with the CMake commands. After an edit, run the build command again. There is no installation or service setup step. CMake calls Cargo offline with the committed lockfile. The Rust static library has zero external crates. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
+For an existing checkout, follow [Update](Install-Build-Directions/Cuurent/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake calls Cargo offline with the committed lockfile. The Rust static library has zero external crates. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
 
 Use `-DENABLE_PLASMA=OFF` for a plain Qt comparison. The configure log reports which KDE features were detected. Without LayerShellQt on Wayland, the compositor chooses the position. X11 requests placement within the screen's available geometry. A fallback placement result does not establish KWin behavior.
 
