@@ -1,17 +1,19 @@
 """Compare a Kubuntu amd64 inventory against Qt-Harness package names.
 
-Use dpkg -l, apt list --installed, or a desktop manifest.
+Read local dpkg status or pass a full dpkg -l, apt list --installed, or desktop manifest.
 Reports presence only, without resolving versions, dependencies or rustup.
 """
 
 import argparse
 import re
+import subprocess
 from pathlib import Path
 
 GROUPS = {
     "Checkout": "git",
+    "Rust tools (skip if supplied by rustup)": "cargo rustc",
     "Compile with Plasma": (
-        "build-essential cmake ninja-build cargo rustc qt6-declarative-dev "
+        "build-essential cmake ninja-build qt6-declarative-dev "
         "liblayershellqtinterface-dev libkf6globalaccel-dev"
     ),
     "Run on Plasma Wayland": (
@@ -43,13 +45,26 @@ def installed(lines):
     return names
 
 
+def local_packages():
+    rows = subprocess.check_output(
+        ["dpkg-query", "-W", r"-f=${db:Status-Status}\t${Package}:${Architecture}\n"], text=True
+    )
+    return installed(row.split("\t", 1)[1] for row in rows.splitlines()
+                     if row.startswith("installed\t"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("inventory", type=Path)
+    parser.add_argument("inventory", type=Path, nargs="?", help="default: query local dpkg")
     args = parser.parse_args()
-    names = installed(args.inventory.read_text(encoding="utf-8-sig").splitlines())
-    if not names.intersection("bash coreutils dpkg apt libc6".split()):
-        parser.error("No base packages detected. Use a complete installed package list.")
+    try:
+        names = (installed(args.inventory.read_text(encoding="utf-8-sig").splitlines())
+                 if args.inventory else local_packages())
+    except (OSError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+    # A setup guide can contain bare commands such as apt and git.
+    if not {"dpkg", "libc6", "bash"}.issubset(names):
+        parser.error("Expected a complete Kubuntu package list. Setup instructions are not an inventory.")
     print("Named packages absent from the inventory (versions and dependencies unchecked)")
     for group, packages in GROUPS.items():
         missing = [pkg for pkg in packages.split() if pkg not in names]

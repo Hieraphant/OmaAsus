@@ -6,19 +6,18 @@
 
 ## Kubuntu 26.04 amd64
 
-**Blocked** — exact additions and disk delta for the minimal installation. `New installed.md` was absent at `62a0ff3`. [Original](../../../Install-Build-Directions/Original) contained only `BUILD.md` and `INSTALL.md`.
+**Three direct build additions and no extra runtime packages expected** on the documented minimal Plasma desktop. The supplied `New installed(1).md` is a setup guide. Lines 128–157 already provide Git, build-essential, GCC/G++, CMake, Ninja, Mesa DRI and stable Rust/Cargo via rustup with the GNU target.
 
-**Passed** — package-name comparison with the [26.04.1 live manifest](https://cdimage.ubuntu.com/kubuntu/releases/26.04/release/kubuntu-26.04.1-desktop-amd64.manifest). Installation can remove packages.
-
-| Use | Direct package names | Missing on live image |
+| Use | Expected additions after setup | Evidence and scope |
 |---|---|---|
-| Source checkout | git | None |
-| Release build with KDE support | build-essential, cmake, ninja-build, cargo, rustc, qt6-declarative-dev, liblayershellqtinterface-dev, libkf6globalaccel-dev | All eight |
-| Precompiled Qt release | libqt6widgets6, libqt6waylandclient6, libqt6wlshellintegration6, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qt6-svg-plugins, liblayershellqtinterface6, layer-shell-qt, libkf6globalaccel6 | None |
-| Menu install | desktop-file-utils, libkf6service-bin | None |
-| Verification | python3, dbus-daemon, libglib2.0-bin, python3-dbus, python3-gi, kwin-wayland, wayland-utils, libgl1-mesa-dri | None |
+| Compile with KDE support | `qt6-declarative-dev`, `liblayershellqtinterface-dev`, `libkf6globalaccel-dev` | Absent from the guide and [live image](https://cdimage.ubuntu.com/kubuntu/releases/26.04/release/kubuntu-26.04.1-desktop-amd64.manifest). APT resolves transitive packages, including Qt Test. |
+| Run a compatible precompiled release | None | [Plasma Desktop](https://packages.ubuntu.com/resolute-updates/plasma-desktop) requires `layer-shell-qt`. [Plasma Workspace](https://packages.ubuntu.com/en/resolute/kde/plasma-workspace) requires the other eight runtime packages in [packages.py](../../../tests/packages.py). |
+| Install menu entry | Check `desktop-file-utils` | Plasma requires `libkf6service-bin`. The guide uses both tools. |
+| Independent tests | Check `wayland-utils` for `wayland-info` | Also uses python3, dbus-daemon, libglib2.0-bin, python3-dbus, python3-gi, kwin-wayland and libgl1-mesa-dri. |
 
-Reuse compatible Cargo and Rust installations. Qt development packages include Qt Test. The dynamic release needs compatible system libraries and plugins. The nine runtime packages total **13,252 KiB** using `Installed-Size` in [Ubuntu main and universe](https://archive.ubuntu.com/ubuntu/dists/resolute/), including existing packages and excluding transitive dependencies.
+**Passed** — compared the guide with the Kubuntu 26.04 and 26.04.1 manifests, Calamares minimal removal list and [Ubuntu amd64 package metadata](https://archive.ubuntu.com/ubuntu/dists/resolute/). Both utilities to check are on the images. The nine dynamically linked runtime and plugin packages total **13,252 KiB** in direct `Installed-Size`, including shared desktop components.
+
+**Blocked** — exact package counts and added disk usage after installation, upgrades and automatic removal require the resulting dpkg inventory. No commands in the supplied guide were executed.
 
 ## Verification
 
@@ -69,8 +68,8 @@ For emulation with an [existing test build](../../../Install-Build-Directions/Cu
 python3 tests/virtual.py build --slow
 ```
 
-Compare a complete dpkg or APT inventory with [packages.py](../../../tests/packages.py).
+To check package names on an installed system, run the read-only comparison below. Ignore the separate Rust APT row when using the guide’s rustup toolchain. A complete dpkg or APT listing can also be passed as a file.
 
 ```bash
-python3 tests/packages.py "Install-Build-Directions/New installed.md"
+python3 tests/packages.py
 ```
