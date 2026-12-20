@@ -1,95 +1,115 @@
 # OmaAsus Qt Harness (FA617NT) — Source Build, Tests & Archive
 
-Use Bash in Konsole on Kubuntu 26.04 x86-64. Run one block at a time and stop if a command fails. Only package installation needs `sudo`. Hardware readings and controls are simulated. This branch builds directly from source with CMake, Ninja and Cargo. There is no patch to apply.
-
-**To try it first**, run steps 1–4 and [launch from the build folder](#run-without-installing). Step 5 prepares the local archive for [INSTALL.md](INSTALL.md).
+Run one command at a time in Konsole on Kubuntu 26.04 x86-64. Check the result before continuing. Only package installation needs `sudo`. The Qt harness uses simulated hardware readings and controls.
 
 ## 1. Install the build, Plasma and test packages once
 
 ```bash
-(
-    set -e
-    sudo apt update
-    sudo apt install git build-essential cmake ninja-build \
-        qt6-declarative-dev qt6-svg-plugins \
-        liblayershellqtinterface-dev layer-shell-qt libkf6globalaccel-dev \
-        dbus-daemon libglib2.0-bin desktop-file-utils
-
-    if ! command -v cargo >/dev/null || ! command -v rustc >/dev/null; then
-        sudo apt install cargo rustc
-    fi
-    cargo --version
-    rustc --version
-)
+sudo apt update
 ```
 
-Kubuntu 26.04 pulls in Qt Base and the required QML modules through `qt6-declarative-dev`. If you use rustup, run this from a shell where your usual Cargo and Rust are on `PATH`.
+```bash
+sudo apt install git build-essential cmake ninja-build qt6-declarative-dev qt6-svg-plugins liblayershellqtinterface-dev layer-shell-qt libkf6globalaccel-dev dbus-daemon libglib2.0-bin desktop-file-utils libkf6service-bin
+```
+
+Check your existing Rust toolchain.
+
+```bash
+cargo --version
+```
+
+```bash
+rustc --version
+```
+
+Skip the next command when both versions are available.
+
+```bash
+sudo apt install cargo rustc
+```
 
 ## 2. Clone the Qt branch once
 
-```bash
-git clone --single-branch --branch Qt-Harness \
-    https://github.com/Hieraphant/OmaAsus.git "$HOME/OmaAsus-Qt"
-```
+Already have `$HOME/OmaAsus-Qt`? Follow [Update](INSTALL.md#update).
 
-Already have this checkout? Use [Update](INSTALL.md#update) to pull the current branch. Your existing `$HOME/Omaasus` folder stays separate.
+```bash
+git clone --single-branch --branch Qt-Harness https://github.com/Hieraphant/OmaAsus.git "$HOME/OmaAsus-Qt"
+```
 
 ## 3. Configure a release build with Plasma support
 
 ```bash
-cmake -S "$HOME/OmaAsus-Qt" -B "$HOME/OmaAsus-Qt/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DBUILD_TESTING=ON
+cmake -S "$HOME/OmaAsus-Qt" -B "$HOME/OmaAsus-Qt/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DBUILD_TESTING=ON
 ```
 
-Look for both `Quick placement via LayerShellQt` and `Keyboard shortcut via KGlobalAccel`. CMake can finish with either integration missing. If so, check step 1 and rerun step 3 before testing that feature.
+Look for `Quick placement via LayerShellQt` and `Keyboard shortcut via KGlobalAccel`. Missing messages indicate that the corresponding Plasma integration needs checking.
 
 ## 4. Compile and test
 
 ```bash
-cmake --build "$HOME/OmaAsus-Qt/build" --parallel 4 &&
-    ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
+cmake --build "$HOME/OmaAsus-Qt/build" --parallel 4
 ```
 
-CMake builds the Rust library offline using the committed lockfile. Look for `simulation`, `windows` and `launcher` in CTest. The launcher test uses a private D-Bus session. A skipped test still needs verification.
+```bash
+ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
+```
 
-If `windows` fails at `windowIcon().pixmap`, check that `qt6-svg-plugins` from step 1 is installed. Rerun step 4 after installing them.
+Check the results for `simulation`, `windows` and `launcher`. The launcher test uses a private D-Bus session. A skipped test still needs verification. A failure at `windowIcon().pixmap` can indicate missing `qt6-svg-plugins`.
 
 ### Run without installing
 
-Quit any previous Qt harness first. Launch the main window as your normal desktop user.
+Quit any previous Qt harness, then launch the main window.
 
 ```bash
 "$HOME/OmaAsus-Qt/build/omaasus-qt"
 ```
 
-In a second Konsole tab, run this twice to show and hide Quick.
+In another Konsole tab, toggle Quick.
 
 ```bash
 "$HOME/OmaAsus-Qt/build/omaasus-qt" --toggle
 ```
 
-With a tray available, closing the window leaves the process running. Use **Ctrl+Q**, **Settings → Quit**, or right-click the Qt tray icon and choose **Quit OmaAsus Qt**. This returns the first terminal to its prompt.
+Use **Ctrl+Q**, **Settings → Quit** or **Quit OmaAsus Qt** from the tray before continuing. Closing the window can leave the process running.
 
 ## 5. Create and verify the local archive
 
-This replaces the previous Qt archive and checksums in `$HOME/OmaAsus-Qt-Release`. Run it after a successful build. The archive uses the Qt and KDE libraries on your machine.
+This replaces the previous Qt archive and checksums. Run the following commands in the same terminal.
 
 ```bash
-(
-    set -e
-    cd "$HOME/OmaAsus-Qt"
-    out="$HOME/OmaAsus-Qt-Release"
-    mkdir -p "$out"
-    tar -czf "$out/omaasus-qt-x86_64-linux.tar.gz" \
-        -C "$PWD/build" omaasus-qt -C "$PWD/resources" omaasus.svg
-    install -m 0644 Install-Build-Directions/Cuurent/{BUILD,INSTALL}.md "$out/"
-    git rev-parse HEAD > "$out/REVISION"
-
-    cd "$out"
-    sha256sum omaasus-qt-x86_64-linux.tar.gz REVISION BUILD.md INSTALL.md > SHA256SUMS
-    sha256sum -c SHA256SUMS
-    tar -tzf omaasus-qt-x86_64-linux.tar.gz
-)
+mkdir -p "$HOME/OmaAsus-Qt-Release"
 ```
 
-The archive should list `omaasus-qt` and `omaasus.svg`. `REVISION` records the checkout commit. The checksums let you detect changes to these local files after packaging. Continue with [INSTALL.md](INSTALL.md).
+```bash
+cd "$HOME/OmaAsus-Qt-Release"
+```
+
+```bash
+tar -czf omaasus-qt-x86_64-linux.tar.gz -C "$HOME/OmaAsus-Qt/build" omaasus-qt -C "$HOME/OmaAsus-Qt/resources" omaasus.svg
+```
+
+```bash
+install -m 0644 "$HOME/OmaAsus-Qt/Install-Build-Directions/Cuurent/BUILD.md" .
+```
+
+```bash
+install -m 0644 "$HOME/OmaAsus-Qt/Install-Build-Directions/Cuurent/INSTALL.md" .
+```
+
+```bash
+git -C "$HOME/OmaAsus-Qt" rev-parse HEAD > REVISION
+```
+
+```bash
+sha256sum omaasus-qt-x86_64-linux.tar.gz REVISION BUILD.md INSTALL.md > SHA256SUMS
+```
+
+```bash
+sha256sum -c SHA256SUMS
+```
+
+```bash
+tar -tzf omaasus-qt-x86_64-linux.tar.gz
+```
+
+All four checksums should report `OK`. The archive should list `omaasus-qt` and `omaasus.svg`. Continue with [INSTALL.md](INSTALL.md).

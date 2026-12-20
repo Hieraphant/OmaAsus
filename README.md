@@ -12,19 +12,26 @@ This branch is a desktop experiment for the ASUS TUF A16 FA617NT on Plasma 6. Ru
 
 On Kubuntu 26.04, follow [BUILD.md](Install-Build-Directions/Cuurent/BUILD.md) for packages, compilation, tests and a local archive. Use [INSTALL.md](Install-Build-Directions/Cuurent/INSTALL.md) for the optional Plasma menu entry, updates and removal. The harness needs Qt 6.5 or later. Native Wayland placement uses LayerShellQt 6.3 or later.
 
-With the dependencies installed, you can run directly from a fresh checkout as your normal desktop user.
+With the dependencies installed, run these commands one at a time for a fresh checkout.
 
 ```bash
-(
-    set -e
-    git clone --single-branch --branch Qt-Harness \
-        https://github.com/Hieraphant/OmaAsus.git "$HOME/OmaAsus-Qt"
-    cd "$HOME/OmaAsus-Qt"
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DBUILD_TESTING=ON
-    cmake --build build --parallel 4
-    ctest --test-dir build --output-on-failure
-    ./build/omaasus-qt
-)
+git clone --single-branch --branch Qt-Harness https://github.com/Hieraphant/OmaAsus.git "$HOME/OmaAsus-Qt"
+```
+
+```bash
+cmake -S "$HOME/OmaAsus-Qt" -B "$HOME/OmaAsus-Qt/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DBUILD_TESTING=ON
+```
+
+```bash
+cmake --build "$HOME/OmaAsus-Qt/build" --parallel 4
+```
+
+```bash
+ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
+```
+
+```bash
+"$HOME/OmaAsus-Qt/build/omaasus-qt"
 ```
 
 For an existing checkout, follow [Update](Install-Build-Directions/Cuurent/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake calls Cargo offline with the committed lockfile. The Rust static library has zero external crates. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
@@ -41,12 +48,7 @@ Use `-DENABLE_PLASMA=OFF` for a plain Qt comparison. The configure log reports w
 
 ## Testing and comparison
 
-CTest runs the Rust unit tests and an offscreen Qt test with the software renderer. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. To reproduce the visual checks locally, run the following from the checkout.
-
-```bash
-mkdir -p build/captures
-OMAASUS_CAPTURE="$PWD/build/captures" ctest --test-dir build -R windows --output-on-failure
-```
+CTest runs the Rust unit tests and an offscreen Qt test with the software renderer. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. The optional `OMAASUS_CAPTURE` setting selects an output directory for screenshots from the `windows` test.
 
 For a fair comparison with Iced, use the same FA617NT, Plasma session, monitor scale and 2 Hz stream. Compare a clean release build and a single-page edit separately. Record the active renderer and compare proportional memory from `/proc/<pid>/smaps_rollup` and CPU while showing Dashboard, showing both windows, then hiding both. Check the tray after a Plasma restart, shortcut conflicts, each anchor at 360 and 640 px, and focus after reopening Quick. Keep simulated results separate from physical hardware evidence.
 
