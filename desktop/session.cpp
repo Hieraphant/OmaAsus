@@ -13,6 +13,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QVBoxLayout>
+#include <utility>
 
 Session::Session(QObject *parent) : QObject(parent)
 {
@@ -33,14 +34,43 @@ void Session::tick()
 {
     const auto ms = m_clock.elapsed();
     const auto s = sim_sample(30000 + ms);
-    if (m_history.size() >= 60)
-        m_history.removeFirst();
-    m_history.append(QVariantMap{
+    publish(ms, {
         {"cpu", s.cpu_c}, {"igpu", s.igpu_c}, {"dgpu", s.dgpu_c},
         {"cpuLoad", s.cpu_load}, {"rxLoad", s.dgpu_load},
         {"cpuRpm", s.cpu_rpm}, {"gpuRpm", s.gpu_rpm},
-        {"packageW", s.package_w}, {"rxW", s.dgpu_w}, {"ms", ms}
+        {"packageW", s.package_w}, {"rxW", s.dgpu_w}
     });
+}
+
+void Session::publish(qint64 ms, QVariantMap fresh, const QStringList &stale,
+                      const QString &error)
+{
+    if (!m_current.isEmpty() && ms <= m_current.value("ms").toLongLong())
+        return;
+    for (const auto &key : stale)
+        fresh.remove(key);
+    // A stale value keeps its original time, even across repeated failures.
+    QVariantMap times;
+    const auto previous = m_current.value("times").toMap();
+    for (auto it = fresh.cbegin(); it != fresh.cend(); ++it)
+        times.insert(it.key(), ms);
+    const bool hasSample = !fresh.isEmpty();
+    fresh.insert("ms", ms);
+    if (hasSample) {
+        if (m_history.size() >= 60)
+            m_history.removeFirst();
+        m_history.append(fresh);
+    }
+    for (const auto &key : stale) {
+        if (previous.contains(key)) {
+            fresh.insert(key, m_current.value(key));
+            times.insert(key, previous.value(key));
+        }
+    }
+    fresh.insert("times", times);
+    fresh.insert("stale", stale);
+    fresh.insert("error", error);
+    m_current = std::move(fresh);
     emit sampled();
 }
 
@@ -74,6 +104,7 @@ void Session::setProfile(int v)
 bool Session::load()
 {
     m_canBind = Plasma::supportsShortcut();
+    m_toggle.setParent(this);
     m_toggle.setObjectName("toggle-quick");
     m_toggle.setText("Toggle OmaAsus Qt Quick panel");
     m_toggle.setAutoRepeat(false);

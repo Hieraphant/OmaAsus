@@ -155,6 +155,137 @@ private slots:
         session.setRate(2);
     }
 
+    void missingStaleAndRecovery()
+    {
+        session.setRate(1);
+        const auto before = session.sample();
+        const auto stamp = before.value("ms").toLongLong();
+        const QString oldPower = QString::number(before.value("packageW").toInt());
+        session.publish(stamp + 1, {{"cpu", 48}, {"igpu", 41}, {"cpuRpm", 0}, {"rxW", 7}},
+                        {"packageW"}, "Package refresh failed");
+        QVERIFY(!session.history().last().toMap().contains("packageW"));
+        for (auto *window : {main, quick}) {
+            const QMap<QString, QString> expected{
+                {"cpuRpm", "0 RPM"}, {"gpuRpm", "Unavailable"}, {"rxW", "7 W"},
+                {"packageW", oldPower + " W · stale"}, {"refreshError", "Package refresh failed"},
+                {"temperature-igpu", "41 °C"}, {"temperature-dgpu", "Unavailable"}};
+            for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+                auto *field = item(window, it.key());
+                QVERIFY2(field, qPrintable(it.key()));
+                QCOMPARE(field->property("text").toString(), it.value());
+            }
+        }
+        const auto times = session.sample().value("times").toMap();
+        QCOMPARE(times.value("packageW").toLongLong(), stamp);
+        QCOMPARE(times.value("rxW").toLongLong(), stamp + 1);
+        QVERIFY(!times.contains("gpuRpm"));
+        const auto history = session.history();
+        const auto current = session.sample();
+        session.publish(stamp, {{"rxW", 999}});
+        session.publish(stamp + 1, {{"rxW", 888}});
+        QCOMPARE(session.sample(), current);
+        session.publish(stamp + 2, {}, {"cpu", "igpu", "rxW"}, "No fresh sample");
+        QCOMPARE(session.history(), history);
+        QCOMPARE(item(main, "rxW")->property("text").toString(), "7 W · stale");
+        QVERIFY(click(quick, "tab-2"));
+        auto *preview = item(quick, "preview");
+        QVERIFY(preview);
+        QVERIFY(preview->property("text").toString().contains("41 °C · stale"));
+        QVERIFY(preview->property("text").toString().contains("RX 7700S     Unavailable"));
+        session.setRate(5);
+        QTRY_VERIFY_WITH_TIMEOUT(session.sample().value("error").toString().isEmpty(), 1500);
+        QVERIFY(item(main, "packageW")->property("text").toString().endsWith(" W"));
+        QVERIFY(!preview->property("text").toString().contains("Unavailable"));
+        QCOMPARE(session.history().size(), 60);
+    }
+
+    void navigateDuringFailure()
+    {
+        // A separate simulated timeline keeps the periodic timer from replacing
+        // the outage while either window is navigating, even on a slow builder.
+        Session fault;
+        QVERIFY(fault.load());
+        fault.showMain();
+        fault.toggleQuick();
+        const auto t = fault.sample().value("ms").toLongLong() + 120000;
+        fault.publish(t, {{"igpu", 41}, {"cpuRpm", 0}});
+        fault.publish(t + 1, {}, {"igpu", "cpuRpm"}, "Refresh failed");
+        fault.publish(t, {{"cpu", 95}, {"gpuRpm", 4100}});
+        fault.setBrightness(1);
+        const QStringList expected{"", "CPU Tctl     Unavailable", "41 °C · stale",
+                                   "0 RPM · stale", "1 / 3"};
+        for (auto *win : {fault.quickWindow(), fault.mainWindow()}) {
+            QVERIFY(QTest::qWaitForWindowExposed(win));
+            for (int page = 1; page <= 4; ++page) {
+                QVERIFY(click(win, QString("tab-%1").arg(page)));
+                auto *preview = item(win, "preview");
+                QVERIFY(preview);
+                QVERIFY(preview->property("text").toString().contains(expected[page]));
+                if (page == 2 || page == 3)
+                    QVERIFY(preview->property("text").toString().contains("Unavailable"));
+                auto *error = item(win, "refreshError");
+                QVERIFY(error);
+                QCOMPARE(error->property("text").toString(), "Refresh failed");
+            }
+            QVERIFY(click(win, "tab-5"));
+            QVERIFY(item(win, "sampling-slider"));
+            QVERIFY(click(win, "tab-0"));
+            auto *brightness = item(win, "brightness-value");
+            QVERIFY(brightness);
+            QCOMPARE(brightness->property("text").toString(), "1 / 3");
+        }
+        fault.publish(t + 2, {{"cpuRpm", 1234}});
+        for (auto *win : {fault.quickWindow(), fault.mainWindow()}) {
+            auto *rpm = item(win, "cpuRpm");
+            QVERIFY(rpm);
+            QCOMPARE(rpm->property("text").toString(), "1234 RPM");
+        }
+    }
+
+    void scaleAndOpacity()
+    {
+        session.setPanelWidth(360);
+        session.setPanelHeight(400);
+        auto *panel = item(quick, "surface");
+        auto *full = item(main, "surface");
+        QVERIFY(panel && full);
+        for (const int alpha : {100, 50, 97}) {
+            session.setAlpha(alpha);
+            QTRY_VERIFY(qAbs(panel->opacity() - alpha / 100.0) < 0.001);
+            QCOMPARE(full->opacity(), 1.0);
+            const auto image = quick->grabWindow();
+            QVERIFY(!image.isNull());
+            QCOMPARE(image.width(), qRound(quick->width() * quick->devicePixelRatio()));
+            QCOMPARE(image.height(), qRound(quick->height() * quick->devicePixelRatio()));
+            if (image.hasAlphaChannel())
+                QVERIFY(qAbs(image.pixelColor(5, image.height() / 2).alpha() - qRound(alpha * 2.55)) <= 2);
+        }
+        qInfo() << "Quick device pixel ratio" << quick->devicePixelRatio();
+        QVERIFY(!session.placementAvailable());
+        QVERIFY(!session.shortcutAvailable());
+        session.editShortcut();
+        QCOMPARE(session.shortcut(), "Unassigned");
+    }
+
+    void draftBoundaries()
+    {
+        session.setProfile(2);
+        session.setProfile(-1);
+        session.setProfile(3);
+        QCOMPARE(session.profile(), 2);
+        session.setBrightness(-4);
+        QCOMPARE(session.brightness(), 0);
+        session.setBrightness(4);
+        QCOMPARE(session.brightness(), 3);
+        QVERIFY(click(quick, "tab-4"));
+        auto *preview = item(quick, "preview");
+        QVERIFY(preview);
+        QVERIFY(preview->property("text").toString().endsWith("3 / 3"));
+        session.setBrightness(1);
+        QVERIFY(preview->property("text").toString().endsWith("1 / 3"));
+        QCOMPARE(item(main, "brightness-value")->property("text").toString(), "1 / 3");
+    }
+
     void compactGeometry()
     {
         session.setPanelHeight(400);

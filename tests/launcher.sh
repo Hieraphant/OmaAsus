@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run only under the private session bus created by CTest.
+# Run only under the private session bus created by virtual.py.
 set -eu
 app=$1
 "$app" --toggle &
@@ -9,7 +9,11 @@ cleanup() {
     wait "$first" 2>/dev/null || true
 }
 trap cleanup EXIT
-gdbus wait --session --timeout 15 org.omaasus.QtHarness
+wait_seconds=15
+if [ "${OMAASUS_TEST_SLOW:-}" = 1 ]; then
+    wait_seconds=90
+fi
+gdbus wait --session --timeout "$wait_seconds" org.omaasus.QtHarness
 # Dispatch while the first launch may still be loading QML. Each subsequent
 # invocation must return successfully without replacing the original owner.
 "$app"

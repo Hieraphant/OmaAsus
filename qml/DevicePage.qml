@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import "."
+import "Readings.js" as Readings
 
 // The four device editors are intentionally still empty. They share this
 // read-only preview so moving between the two windows can be tested.
@@ -10,9 +11,9 @@ ColumnLayout {
     required property var session
     readonly property var dataPoint: session.sample
     readonly property var preview: [
-        "", "CPU Tctl     " + dataPoint.cpu + " °C",
-        "680M     " + dataPoint.igpu + " °C       RX 7700S     " + dataPoint.dgpu + " °C",
-        "CPU     " + dataPoint.cpuRpm + " RPM       GPU     " + dataPoint.gpuRpm + " RPM",
+        "", "CPU Tctl     " + Readings.label(dataPoint, "cpu", " °C"),
+        "680M     " + Readings.label(dataPoint, "igpu", " °C") + "       RX 7700S     " + Readings.label(dataPoint, "dgpu", " °C"),
+        "CPU     " + Readings.label(dataPoint, "cpuRpm", " RPM") + "       GPU     " + Readings.label(dataPoint, "gpuRpm", " RPM"),
         "Keyboard brightness     " + session.brightness + " / 3", ""
     ]
     spacing: 18
@@ -36,10 +37,19 @@ ColumnLayout {
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
+                objectName: "preview"
                 text: root.preview[root.page]
                 font.weight: Font.DemiBold
                 font.pixelSize: 17
                 color: Jade.mint
+            }
+            Text {
+                objectName: "refreshError"
+                text: root.dataPoint.error
+                visible: text.length > 0
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Jade.amber
             }
             Text {
                 Layout.fillWidth: true

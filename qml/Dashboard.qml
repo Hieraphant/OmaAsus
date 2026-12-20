@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "."
+import "Readings.js" as Readings
 
 ColumnLayout {
     id: root
@@ -26,6 +27,14 @@ ColumnLayout {
         }
     }
 
+    Text {
+        objectName: "refreshError"
+        text: root.reading.error
+        visible: text.length > 0
+        color: Jade.amber
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+    }
     GridLayout {
         columns: root.narrow ? 1 : 2
         columnSpacing: 16
@@ -94,7 +103,8 @@ ColumnLayout {
                 required property string modelData
                 required property int index
                 readonly property bool cpu: index === 0
-                readonly property int load: cpu ? root.reading.cpuLoad : root.reading.rxLoad
+                readonly property string key: cpu ? "cpuLoad" : "rxLoad"
+                readonly property var load: root.reading[key]
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 implicitHeight: 146
@@ -113,7 +123,8 @@ ColumnLayout {
                             color: Jade.text
                         }
                         Text {
-                            text: metric.load + "% load"
+                            objectName: metric.key
+                            text: Readings.label(root.reading, metric.key, "% load")
                             color: metric.cpu ? Jade.mint : Jade.amber
                             font.pixelSize: 14
                             font.weight: Font.DemiBold
@@ -125,7 +136,8 @@ ColumnLayout {
                         radius: 3
                         color: Jade.line
                         Rectangle {
-                            width: parent.width * metric.load / 100
+                            visible: Number.isFinite(metric.load)
+                            width: visible ? parent.width * metric.load / 100 : 0
                             height: 5
                             radius: 3
                             color: metric.cpu ? Jade.mint : Jade.amber
@@ -146,8 +158,12 @@ ColumnLayout {
                                 Text {
                                     font.pixelSize: 18
                                     color: Jade.text
-                                    text: datum.index === 0 ? (metric.cpu ? root.reading.packageW : root.reading.rxW) + " W"
-                                                      : (metric.cpu ? root.reading.cpuRpm : root.reading.gpuRpm) + " RPM"
+                                    objectName: datum.index === 0 ? (metric.cpu ? "packageW" : "rxW")
+                                                                  : (metric.cpu ? "cpuRpm" : "gpuRpm")
+                                    text: Readings.label(root.reading, objectName, datum.index === 0 ? " W" : " RPM")
+                                    width: parent.width
+                                    minimumPixelSize: 11
+                                    fontSizeMode: Text.HorizontalFit
                                 }
                             }
                         }

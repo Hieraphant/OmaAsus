@@ -36,6 +36,7 @@ Window {
     }
     Rectangle {
         anchors.fill: parent
+        objectName: "surface"
         radius: root.compact ? 9 : 0
         color: Jade.background
         border.color: root.compact ? "#466155" : "transparent"

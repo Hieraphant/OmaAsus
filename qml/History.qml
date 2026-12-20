@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "."
+import "Readings.js" as Readings
 
 Rectangle {
     id: root
@@ -44,7 +45,11 @@ Rectangle {
                         }
                     }
                     Text {
-                        text: root.session.sample[seriesLabel.modelData.key] + " °C"
+                        objectName: "temperature-" + seriesLabel.modelData.key
+                        text: Readings.label(root.session.sample, seriesLabel.modelData.key, " °C")
+                        Layout.fillWidth: true
+                        minimumPixelSize: 10
+                        fontSizeMode: Text.HorizontalFit
                         font.pixelSize: root.tight ? 21 : 28
                         font.weight: Font.DemiBold
                         color: seriesLabel.modelData.tint

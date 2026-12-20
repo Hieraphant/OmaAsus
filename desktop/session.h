@@ -36,7 +36,11 @@ public:
     bool load();
     QQuickWindow *mainWindow() const { return m_main; }
     QQuickWindow *quickWindow() const { return m_quick; }
-    QVariantMap sample() const { return m_history.last().toMap(); }
+    QVariantMap sample() const { return m_current; }
+    // One frame for both windows. Missing fields are unavailable. A missed
+    // refresh can retain a named value for display without graphing it again.
+    void publish(qint64 ms, QVariantMap fresh, const QStringList &stale = {},
+                 const QString &error = {});
     QVariantList history() const { return m_history; }
     int rate() const { return m_settings.hz; }
     int profile() const { return m_settings.profile; }
@@ -89,6 +93,7 @@ private:
     QElapsedTimer m_clock;
     QTimer m_timer;
     QVariantList m_history;
+    QVariantMap m_current;
     QMenu m_menu;
     QSystemTrayIcon m_tray;
     QAction m_toggle;

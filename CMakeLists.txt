@@ -52,7 +52,7 @@ function(add_surface target main)
     target_link_libraries(${target} PRIVATE harness)
     qt_add_resources(${target} embedded PREFIX "/" FILES
         qml/Shell.qml qml/Palette.qml qml/qmldir qml/JadeButton.qml
-        qml/Choice.qml qml/RangeRow.qml qml/Dashboard.qml qml/History.qml
+        qml/Choice.qml qml/RangeRow.qml qml/Dashboard.qml qml/History.qml qml/Readings.js
         qml/Settings.qml qml/DevicePage.qml
         resources/omaasus.svg resources/dashboard.svg resources/processor.svg
         resources/graphics.svg resources/cooling.svg resources/asus.svg
@@ -63,19 +63,38 @@ if(BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     add_surface(harness-test tests/smoke.cpp)
     target_link_libraries(harness-test PRIVATE Qt6::Test)
+    # The workload drives the same entry point as the release. The driver
+    # and its measurement protocol never enter the distributed executable.
+    add_surface(workload desktop/main.cpp)
+    target_sources(workload PRIVATE tests/workload.cpp)
+    set_target_properties(workload PROPERTIES EXCLUDE_FROM_ALL YES)
+    add_surface(desktop-test tests/desktop.cpp)
+    target_link_libraries(desktop-test PRIVATE Qt6::Test)
+    # Reuse the same dialog assertions with a process-local shortcut registry.
+    # The real Plasma adapter stays in desktop-test and the distributed binary.
+    add_surface(recorder-test tests/desktop.cpp)
+    target_sources(recorder-test PRIVATE tests/registry.cpp)
+    target_link_libraries(recorder-test PRIVATE Qt6::Test)
+    target_compile_definitions(recorder-test PRIVATE TEST_SHORTCUT_REGISTRY)
+    add_test(NAME recorder COMMAND recorder-test shortcuts)
+    set_tests_properties(recorder PROPERTIES TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;DBUS_SESSION_BUS_ADDRESS=disabled:")
+    if(ENABLE_PLASMA AND TARGET LayerShellQt::Interface)
+        target_compile_definitions(desktop-test PRIVATE HAVE_LAYER_SHELL_QT)
+        target_link_libraries(desktop-test PRIVATE LayerShellQt::Interface)
+    endif()
     add_test(NAME simulation COMMAND "${CARGO}" test ${CARGO_ARGS})
     add_test(NAME windows COMMAND harness-test)
     set_tests_properties(windows PROPERTIES TIMEOUT 60
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;DBUS_SESSION_BUS_ADDRESS=disabled:")
-    find_program(SESSION_BUS dbus-run-session)
-    find_program(GDBUS gdbus)
-    if(SESSION_BUS AND GDBUS)
-        add_test(NAME launcher COMMAND "${SESSION_BUS}" -- sh
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher.sh" $<TARGET_FILE:omaasus-qt>)
-        # A sandbox can deny local sockets before dbus-run-session starts the app.
-        # Keep failures from the application itself visible.
-        set_tests_properties(launcher PROPERTIES TIMEOUT 60
-            SKIP_REGULAR_EXPRESSION "dbus-daemon.*Failed to open socket: Operation not permitted"
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    add_test(NAME scaled COMMAND harness-test scaleAndOpacity)
+    set_tests_properties(scaled PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=1.25;DBUS_SESSION_BUS_ADDRESS=disabled:")
+    find_program(VERIFY_PYTHON python3)
+    if(VERIFY_PYTHON)
+        add_test(NAME launcher COMMAND "${VERIFY_PYTHON}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/virtual.py"
+            "$<TARGET_FILE_DIR:omaasus-qt>" --bus-only)
+        set_tests_properties(launcher PROPERTIES TIMEOUT 410 SKIP_RETURN_CODE 77)
     endif()
 endif()
