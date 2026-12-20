@@ -1,0 +1,320 @@
+//! One read-only acquisition pipeline for both windows. Readers never depend on
+//! the selected profile or on a UI widget. A frame replaces its entire source,
+//! so a disappearing channel or missing limit cannot survive as a live value.
+mod apu;
+mod asus;
+mod cpu;
+mod gpu;
+mod inventory;
+mod routes;
+mod scan;
+mod simulation;
+mod worker;
+
+use crate::model::Page;
+use scan::Scan;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+pub use worker::Feed;
+
+const IGPU: &str = "/sys/bus/pci/devices/0000:78:00.0";
+const DGPU: &str = "/sys/bus/pci/devices/0000:03:00.0";
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub enum Mode {
+    #[default]
+    Live,
+    Simulation,
+    Fixture(PathBuf),
+}
+
+impl Mode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Live => "Read-only",
+            Self::Simulation => "Simulation",
+            Self::Fixture(_) => "Fixture",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Number(f64),
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub label: String,
+    pub source: String,
+    pub unit: String,
+    pub value: Result<Value, String>,
+}
+
+impl Field {
+    pub fn numeric(&self) -> Option<f64> {
+        match self.value {
+            Ok(Value::Number(n)) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Batch(BTreeMap<String, Field>);
+
+impl Batch {
+    fn get(&self, key: &str) -> Option<&Field> {
+        self.0.get(key)
+    }
+
+    fn number(&mut self, key: &str, label: &str, source: &str, unit: &str, n: Result<f64, String>) {
+        self.insert(
+            key,
+            label,
+            source,
+            unit,
+            n.and_then(|n| {
+                if n.is_finite() {
+                    Ok(Value::Number(n))
+                } else {
+                    Err("Invalid reading".into())
+                }
+            }),
+        )
+    }
+    fn text(&mut self, key: &str, label: &str, source: &str, s: Result<String, String>) {
+        self.insert(key, label, source, "", s.map(Value::Text))
+    }
+    fn insert(
+        &mut self,
+        key: &str,
+        label: &str,
+        source: &str,
+        unit: &str,
+        value: Result<Value, String>,
+    ) {
+        let previous = self.0.insert(
+            key.into(),
+            Field {
+                label: label.into(),
+                source: source.into(),
+                unit: unit.into(),
+                value,
+            },
+        );
+        debug_assert!(previous.is_none(), "Duplicate reading {key}");
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Startup,
+    Native,
+    Processor,
+    Graphics,
+    Cooling,
+    Platform,
+    Inventory,
+    Apu,
+    Services,
+}
+
+impl Group {
+    fn interval(self, demand: &Demand) -> Duration {
+        use Group::*;
+        let visible = match self {
+            Startup => return Duration::MAX,
+            Native => return Duration::from_secs_f64(1.0 / f64::from(demand.hz.clamp(1, 5))),
+            Apu => demand.has(Page::Dashboard) || demand.has(Page::Processor),
+            Processor => demand.has(Page::Processor) || demand.has(Page::Settings),
+            Graphics => demand.has(Page::Graphics) || demand.has(Page::Settings),
+            Cooling => demand.has(Page::Cooling) || demand.has(Page::Settings),
+            Platform => {
+                demand.has(Page::Asus)
+                    || demand.has(Page::Graphics)
+                    || demand.has(Page::Settings)
+                    || demand.quick == Some(Page::Dashboard)
+            }
+            Inventory => demand.has(Page::Settings),
+            Services => demand.main.is_some() || demand.quick.is_some(),
+        };
+        Duration::from_secs(if visible { 3 } else { 15 })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Demand {
+    pub main: Option<Page>,
+    pub quick: Option<Page>,
+    pub hz: u8,
+}
+
+impl Demand {
+    fn has(&self, page: Page) -> bool {
+        self.main == Some(page) || self.quick == Some(page)
+    }
+    pub fn period(self) -> Duration {
+        Group::Native.interval(&self)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Frame {
+    group: Group,
+    sequence: u64,
+    at: Instant,
+    fields: Batch,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Point {
+    pub at: Instant,
+    pub value: Option<f64>,
+}
+
+#[derive(Default, Clone)]
+pub struct Store {
+    frames: BTreeMap<Group, Frame>,
+    history: BTreeMap<&'static str, VecDeque<Point>>,
+    peaks: BTreeMap<&'static str, f64>,
+    successes: BTreeMap<String, Instant>,
+}
+
+pub const CPU_FAN: &str = "fan.cpu.rpm";
+pub const GPU_FAN: &str = "fan.gpu.rpm";
+const NATIVE_TRACES: &[&str] = &[
+    "cpu.tctl",
+    "igpu.edge",
+    "rx.edge",
+    "cpu.load",
+    "rx.busy",
+    CPU_FAN,
+    GPU_FAN,
+];
+
+pub struct Reading<'a> {
+    pub field: &'a Field,
+    pub age: Duration,
+    pub stale: bool,
+    pub last_good_age: Option<Duration>,
+}
+
+impl Store {
+    fn apply(&mut self, frame: Frame) {
+        let group = frame.group;
+        if self
+            .frames
+            .get(&group)
+            .is_some_and(|old| old.sequence >= frame.sequence)
+        {
+            return;
+        }
+        // Drop cached driver values immediately on a runtime loss. A later
+        // wake must not resurrect tables captured before suspend.
+        if group == Group::Native
+            && let Some(detail) = self.frames.get_mut(&Group::Graphics)
+        {
+            for device in ["igpu", "rx"] {
+                let status = frame.fields.get(&format!("{device}.status"));
+                if !matches!(status.map(|s|&s.value),Some(Ok(Value::Text(s))) if s=="active") {
+                    let prefix = format!("{device}.");
+                    for (key, field) in &mut detail.fields.0 {
+                        if key.starts_with(&prefix) {
+                            field.value = Err("GPU inactive or runtime unknown".into());
+                        }
+                    }
+                }
+            }
+        }
+        let traces = match group {
+            Group::Native => NATIVE_TRACES,
+            Group::Apu => &["apu.fast.value"][..],
+            _ => &[],
+        };
+        for &key in traces {
+            let value = frame.fields.get(key).and_then(Field::numeric);
+            let history = self.history.entry(key).or_default();
+            if history.len() >= 120 {
+                history.pop_front();
+            }
+            history.push_back(Point {
+                at: frame.at,
+                value,
+            });
+            if let (CPU_FAN | GPU_FAN, Some(rpm)) = (key, value) {
+                let peak = self.peaks.entry(key).or_default();
+                *peak = peak.max(rpm);
+            }
+        }
+        for (key, field) in &frame.fields.0 {
+            if field.value.is_ok() {
+                self.successes.insert(key.clone(), frame.at);
+            }
+        }
+        self.frames.insert(group, frame);
+    }
+
+    // Use the report as a whole for the header. One absent channel must
+    // not hide successful peers, and PMF alone cannot refresh RyzenAdj.
+    pub fn apu_age(&self, now: Instant, demand: Demand) -> Option<(Duration, bool)> {
+        let frame = self.frames.get(&Group::Apu)?;
+        let last = self
+            .successes
+            .iter()
+            .filter(|(k, _)| {
+                k.starts_with("apu.") && (k.ends_with(".value") || k.ends_with(".limit"))
+            })
+            .map(|(_, t)| *t)
+            .max()?;
+        let age = now.saturating_duration_since(last);
+        Some((
+            age,
+            last < frame.at || age > Group::Apu.interval(&demand).saturating_mul(2),
+        ))
+    }
+
+    pub fn sample_number(&self) -> u64 {
+        self.frames.get(&Group::Native).map_or(0, |s| s.sequence)
+    }
+
+    pub fn peak(&self, key: &str) -> Option<f64> {
+        self.peaks.get(key).copied()
+    }
+
+    pub fn trace(&self, key: &str) -> Option<&VecDeque<Point>> {
+        self.history.get(key)
+    }
+
+    pub fn reading(&self, key: &str, now: Instant, demand: Demand) -> Option<Reading<'_>> {
+        self.frames.values().find_map(|frame| {
+            let field = frame.fields.get(key)?;
+            let age = now.saturating_duration_since(frame.at);
+            let last_good_age = self
+                .successes
+                .get(key)
+                .map(|t| now.saturating_duration_since(*t));
+            let stale = age > frame.group.interval(&demand).saturating_mul(2)
+                || (field.value.is_err() && last_good_age.is_some());
+            Some(Reading {
+                field,
+                age,
+                stale,
+                last_good_age,
+            })
+        })
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.frames
+            .values()
+            .flat_map(|f| f.fields.0.keys().map(String::as_str))
+    }
+}
+
+#[cfg(test)]
+mod tests;

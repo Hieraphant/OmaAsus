@@ -1,0 +1,123 @@
+//! Offline demonstration. Synthetic files exercise the production parsers.
+//! No fallback from the live collector to these values exists.
+use super::{DGPU, IGPU};
+use std::collections::BTreeMap;
+
+pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
+    let wave = |period: u64| {
+        let phase = tick % period;
+        phase.min(period - phase)
+    };
+    let mut files = BTreeMap::new();
+    let mut put = |p: &str, v: &str| {
+        files.insert(p.to_string(), v.to_string());
+    };
+    let cpu = "/sys/devices/system/cpu";
+    put("/sys/class/dmi/id/product_name", "ASUS FA617NT");
+    put("/sys/class/dmi/id/board_name", "FA617NT");
+    put("/sys/class/dmi/id/bios_version", "Demo firmware");
+    put("/proc/sys/kernel/osrelease", "Demo Linux");
+    put("/services/helper", "Offline");
+    put("/services/ppd", "Offline");
+    put(
+        "/proc/cpuinfo",
+        "processor : 0\nmodel name : AMD Ryzen 7 7735HS\nphysical id : 0\ncore id : 0\ncpu cores : 1",
+    );
+    put(&format!("{cpu}/online"), "0");
+    let stat = format!("{} 0 0 {} 0 0 0 0", tick * 30, tick * 70);
+    put("/proc/stat", &format!("cpu {stat}\ncpu0 {stat}"));
+    for (file, value) in [
+        ("scaling_cur_freq", "3300000"),
+        ("scaling_governor", "powersave"),
+        ("scaling_driver", "amd-pstate-epp"),
+        ("energy_performance_preference", "balance_performance"),
+        ("scaling_max_freq", "4750000"),
+        ("cpuinfo_max_freq", "4750000"),
+        ("scaling_min_freq", "400000"),
+        ("cpuinfo_min_freq", "400000"),
+        ("boost", "1"),
+    ] {
+        put(&format!("{cpu}/cpu0/cpufreq/{file}"), value);
+    }
+    put("/sys/class/hwmon/hwmon1/name", "k10temp");
+    put("/sys/class/hwmon/hwmon1/temp1_label", "Tctl");
+    put(
+        "/sys/class/hwmon/hwmon1/temp1_input",
+        &((44 + wave(24)) * 1000).to_string(),
+    );
+    let asus = "/sys/devices/platform/asus-nb-wmi";
+    let fans = format!("{asus}/hwmon/hwmon2");
+    for (file, value) in [
+        ("gpu_mux_mode", "1"),
+        ("panel_od", "0"),
+        ("dgpu_disable", "0"),
+        ("throttle_thermal_policy", "0"),
+        ("leds/asus::kbd_backlight/brightness", "2"),
+        ("leds/asus::kbd_backlight/max_brightness", "3"),
+        ("leds/asus::kbd_backlight/kbd_rgb_mode", "0 1 0 0 0 2"),
+    ] {
+        put(&format!("{asus}/{file}"), value);
+    }
+    for (n, fan, rpm) in [
+        (1, "cpu", 2600 + 100 * wave(20)),
+        (2, "gpu", 3100 + 100 * wave(26)),
+    ] {
+        put(&format!("{fans}/fan{n}_label"), &format!("{fan}_fan"));
+        put(&format!("{fans}/fan{n}_input"), &rpm.to_string());
+        put(&format!("{fans}/pwm{n}_enable"), "2");
+        for point in 1..=8 {
+            put(
+                &format!("{fans}/pwm{n}_auto_point{point}_temp"),
+                &(20 + point * 8).to_string(),
+            );
+            put(
+                &format!("{fans}/pwm{n}_auto_point{point}_pwm"),
+                &(point * 30).to_string(),
+            );
+        }
+    }
+
+    for (pci, card, edge) in [(IGPU, 0, 42 + wave(12)), (DGPU, 1, 39 + wave(32))] {
+        let root = format!("{pci}/hwmon/hwmon{}", card + 3);
+        let panel = format!("{pci}/drm/card{card}/card{card}-eDP-1");
+        let route = if pci == IGPU {
+            ["connected", "enabled", "On"]
+        } else {
+            ["disconnected", "disabled", "Off"]
+        };
+        for (name, v) in ["status", "enabled", "dpms"].into_iter().zip(route) {
+            put(&format!("{panel}/{name}"), v);
+        }
+        put(&format!("{pci}/power/runtime_status"), "active");
+        put(
+            &format!("{pci}/gpu_busy_percent"),
+            &(10 + wave(60)).to_string(),
+        );
+        put(&format!("{pci}/power_dpm_force_performance_level"), "auto");
+        put(&format!("{pci}/mem_info_vram_used"), "268435456");
+        for (file, value) in [
+            ("name", "amdgpu"),
+            ("freq1_label", "sclk"),
+            ("freq1_input", "800000000"),
+            ("power1_label", "PPT"),
+            ("temp1_label", "edge"),
+            ("power1_input", "21000000"),
+            ("power1_cap", "110000000"),
+            ("power1_cap_min", "90000000"),
+            ("power1_cap_max", "120000000"),
+            ("power1_cap_default", "100000000"),
+            ("power1_average", "18000000"),
+        ] {
+            put(&format!("{root}/{file}"), value);
+        }
+        put(&format!("{root}/temp1_input"), &(edge * 1000).to_string());
+    }
+    put(
+        "/ryzenadj.txt",
+        &format!(
+            "CPU Family: Rembrandt\nPM Table Version: 450005\n| THM VALUE CORE | {} |\n| STAPM LIMIT | 174 |\n| STT VALUE APU | 36.7 |\n| STT VALUE dGPU | 40.8 |\n| PPT VALUE APU | 10.6 |\n| PPT VALUE FAST | 18.4 |",
+            45 + wave(24)
+        ),
+    );
+    files
+}

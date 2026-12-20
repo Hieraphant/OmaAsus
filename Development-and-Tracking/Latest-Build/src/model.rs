@@ -1,5 +1,5 @@
 //! Shared for the lifetime of the process, including when neither window is open.
-use std::time::Duration;
+use crate::telemetry::Feed;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
@@ -55,48 +55,18 @@ impl Profile {
     }
 }
 
-pub const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Sample {
-    pub number: u64,
-    pub cpu_tctl_c: u16,
-    pub rx_edge_c: u16,
-    pub cpu_fan_rpm: u16,
-    pub gpu_fan_rpm: u16,
-}
-
-impl Sample {
-    pub fn simulated(number: u64) -> Self {
-        // Different periods make it easy to spot a duplicated or frozen field.
-        let wave = |period: u64| {
-            let phase = number % period;
-            phase.min(period - phase) as u16
-        };
-        Self {
-            number,
-            cpu_tctl_c: 44 + wave(24),
-            rx_edge_c: 39 + wave(32),
-            cpu_fan_rpm: 2600 + 100 * wave(20),
-            gpu_fan_rpm: 3100 + 100 * wave(26),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
 pub struct Session {
     pub profile: Profile,
-    pub sample: Sample,
+    pub hz: u8,
+    pub telemetry: Feed,
 }
 
-impl Default for Sample {
+impl Default for Session {
     fn default() -> Self {
-        Self::simulated(1)
-    }
-}
-
-impl Session {
-    pub fn tick(&mut self) {
-        self.sample = Sample::simulated(self.sample.number.wrapping_add(1));
+        Self {
+            profile: Profile::default(),
+            hz: 2,
+            telemetry: Feed::default(),
+        }
     }
 }

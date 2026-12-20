@@ -20,7 +20,7 @@ impl Item {
     fn action(label: &str, message: Message) -> MenuItem<Self> {
         StandardItem {
             label: label.into(),
-            activate: Box::new(move |item: &mut Self| item.send(message)),
+            activate: Box::new(move |item: &mut Self| item.send(message.clone())),
             ..Default::default()
         }
         .into()
@@ -33,7 +33,7 @@ impl Tray for Item {
     }
 
     fn title(&self) -> String {
-        "OmaAsus · Simulated".into()
+        "OmaAsus · Read-only".into()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {

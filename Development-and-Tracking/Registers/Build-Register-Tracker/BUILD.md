@@ -74,3 +74,85 @@ outgoing Quick window title.
 Native Wayland and the laptop's actual tray host remain unverified.
 No device integration, hardware writes, elevated operations or release
 approval took place.
+
+## H002 · Shared read-only telemetry · 2026-12-20
+
+Ground-Master started from [1e97230](https://github.com/Hieraphant/OmaAsus/commit/1e97230895e3bb42c9e4742098fb22e047a1d7ae).
+The [checklist](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html),
+[AMD](../../../Verified-Hardware-and-Checklist/Hardware-Paths/AMD.md),
+[GPU reads](../../../Verified-Hardware-and-Checklist/Hardware-Paths/GPU-READS.md)
+and [ASUS](../../../Verified-Hardware-and-Checklist/Hardware-Paths/ASUS.md)
+define the readback contract. H002 covers collection and read-only views.
+It does not authorize hardware changes or certify live hardware compatibility.
+
+### Collection and distribution
+
+The [coordinator](../../Latest-Build/src/telemetry/worker.rs) owns one acquisition clock
+for the session. A job already running is never queued a second time.
+The native worker, RyzenAdj process and bus probes complete independently.
+Each poll shares a [cache](../../Latest-Build/src/telemetry/scan.rs) of
+directory listings, readings and errors. Paths through hwmon class links
+and shared CPU policies resolve to the same data file. Redraws, navigation
+and additional windows only read the [store](../../Latest-Build/src/telemetry/mod.rs).
+A bounded Tokio watch channel publishes the newest snapshot. The Iced
+repaint timer cannot start or delay a sensor read.
+
+| Schedule | Consumers and inputs |
+| --- | --- |
+| Once at startup | ASUS MUX, including a failed or invalid first observation |
+| 1–5 Hz, initially 2 Hz | CPU counters and clocks, package estimate, temperatures, GPU runtime and live sensors, RX cap and both bounds, fan RPM |
+| 3 seconds with a visible consumer, 15 seconds otherwise | RyzenAdj, processor settings, GPU details, ASUS curves, platform and keyboard, inventory and service status. Demand is combined across the main and Quick selections. |
+
+The [page mappings](../../Latest-Build/src/telemetry/routes.rs) refer to
+the same fields in both windows. **Sources** shows paths, error details
+and sample ages. Every field carries its source and its group's sample
+time. A failed value is unavailable, zero remains a valid measurement,
+and late results cannot rewind history. Histories hold up to 120 points
+per tracked signal with gaps for failed samples.
+
+### Checklist coverage
+
+| Checklist area | Implemented readings | Boundaries |
+| --- | --- | --- |
+| win01 · Dashboard | CPU Tctl, 680M edge and RX edge histories, CPU and RX load and MHz, THM core, both STT skin temperatures, native package, APU PPT, RX draw, PPT fast, sustained limit, both fan RPM and observed peaks, drive, memory and board sensors | RAPL energy deltas with counter wrap support. The fallback uses labeled 680M PPT average or input. No CPU-only, iGPU-only or combined watts are inferred. |
+| win02 · Processor | Identity, topology, online threads, AMD P-state, driver, governor and EPP choices and current values, global and per-CPU boost, SMT, frequency floors, ceilings and hardware bounds, preferred ranking, load, MHz and Tctl | Each online logical CPU is sampled independently. Counter deltas need two valid observations. |
+| win03 within Processor | [RyzenAdj](../../Latest-Build/src/telemetry/apu.rs) supplies 11 LIMIT/VALUE pairs for STAPM, PPT fast, slow and APU, THM core, both STT sensors, VDD and SoC TDC and EDC. Family, versions and the shared sample age accompany the report. | A single info and dump invocation has a 2.5 second timeout. The two time constants accept named fields or verified Rembrandt 450005 offsets. STT_MIN_LIMIT needs a readable, matching kernel PMF source. SMN mailbox writes are excluded. PROCHOT and behavior commands have no verified readback. |
+| win04 · Graphics | [Per-PCI readers](../../Latest-Build/src/telemetry/gpu.rs) for identity, runtime, performance mode, utilization, VRAM, GTT, PCIe, D3cold, six DPM tables each, 680M voltage table and boot VGA, measured clocks, voltages, temperature channels and RX thresholds, memory vendor, SmartShift and power | 680M at 0000:78:00.0 and RX at 0000:03:00.0. Sleeping devices keep their identities. Current, default, minimum and maximum RX caps are independent direct reads. No inferred range or cached limits on failure. Preserve the raw −273150 hysteresis marker. |
+| win05 · Cooling | ASUS labeled CPU and GPU tachometers in either mode, current firmware table, each mode and eight temperature and duty pairs per fan | Raw PWM 0–255 maps to 0–100%. No invisible floor. Peaks are session observations. |
+| win09 and win06 · ASUS | [Platform](../../Latest-Build/src/telemetry/asus.rs) startup MUX, live eDP status, enabled state and DPMS on both PCI devices, panel owner, dGPU disable state, RX runtime, panel overdrive, keyboard brightness, maximum, effect, speed and persistence | Ambiguous or incomplete display evidence stays unknown. No SAG inference. A write-only effect has no readback. No switching or tuning. |
+| win10 · Settings | [Inventory](../../Latest-Build/src/telemetry/inventory.rs) for model, board, BIOS, CPU, GPUs, sensors, fans, keyboard, power supplies, battery and charge threshold, kernel, config path, helper files, helper bus name, power profiles service availability and shared rate | Check bus ownership without activating a service. This does not establish authorization. No OS power mode tracking, resume actions or profile persistence. |
+| win11 · Quick | Compact Dashboard uses the shared measurements plus RX cap and bounds and keyboard brightness. The other five tabs use their main-window projections. | No separate timer, sensor collection or hardware actions. |
+| shared-08eead00, shared-12d43ab2, shared-3ff6c3a4 | One source per poll, separate update groups, stable identities, source errors, sample ages and per-channel history | Independent windows and profile selections never create hardware writes. Apply, Retry and permission handling belong to later work. |
+
+### Build and verification
+
+Building-grounds compiles the local source snapshot. Testing-Ground runs
+the checks against fixtures. Latest-Compiled and the immutable FA617NT
+branch receive no changes. No release artifact is part of H002.
+
+| Check | Result |
+| --- | --- |
+| Environment | Workspace-local Rust 1.92.0 with Cargo and rustfmt. No privileged setup. |
+| Dependencies | Iced 0.14.0, ksni 0.3.6, zbus 5.19.0 and Tokio 1.53.1. Tokio was already locked. The registry package count remains 299 across all targets. |
+| Readback audit | A two-thread, two-GPU fixture generated 215 non-bus fields. Each had at least one page consumer. Dashboard exposed 20, Quick Dashboard 24, Processor 68, Graphics 82, Cooling 37, ASUS 11 and Settings 37 before the two service checks. Counts vary with online CPUs and sensors. |
+| RX range tests | The fixture reported 93–123 W. Removing only the maximum kept the minimum and invalidated the range. Suspending the RX left both bounds unavailable while the 680M, CPU and APU still reported. |
+| Build | `cargo fmt --check`, `cargo build --locked --offline` and `cargo test --locked --offline --no-run` passed. The source directory, manifest and lockfile matched Ground-Master byte for byte. |
+| Tests | 35 passed in Testing-Ground. Coverage includes concurrent success and failure caching, both windows, background timing, a stalled worker, rate changes, late results, history, startup MUX, display ambiguity, limits, conversions and partial reports. |
+| Native windows | Private X11 and session bus with a scaled display. All six tabs opened in both windows. At 2 Hz the monitored temperature, fans, RX draw and both bounds each opened 8 times in 4.1 seconds on Dashboard alone and 10 times in 5.1 seconds with both Dashboards open. Both Graphics tabs gave 7 opens each in 3.3 seconds. |
+| Read counts | The complete two-window file log recorded 230 opens per tracked native source, 19 RyzenAdj reports and one startup MUX read. The missing-bound fixture had 26 reads each of RX draw and minimum, zero maximum reads and no duplicate access through hwmon links. The suspended fixture had 25 CPU and fan samples with no RX hwmon access. |
+| Integrity | Each of the three 193-file fixture trees retained its contents, timestamps and modes with zero write events. The hardware-facing tasks were exercised with fixture inputs. |
+| Shared rate | Both windows reflected a change from 2 Hz to 1 Hz in main, then 5 Hz and back to 2 Hz in Quick. Separate 8.1-second observation periods gave 8 and 40 reads respectively for every monitored native source. |
+
+The first two-window run exposed a coupling between software rendering
+and acquisition. The corrected worker owns sampling and publication.
+The regression test runs the worker without UI messages or snapshot
+acknowledgements. A slow display can still show an earlier frame while
+the next one renders. The checks used a static CPU counter file, so
+unchanged counters correctly produced no CPU load. Separate tests
+covered changing CPU counters and RAPL wraparound.
+
+The verified debug binary had SHA-256
+`e4518af388fd6b9660beb66f9cefaa18974573c467506aa945611ed8dbb8c778`.
+No hardware access, privileged installation or release was performed.
+Physical FA617NT readings, installed RyzenAdj output, system bus ownership
+and native Wayland behavior await on-device verification.

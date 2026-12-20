@@ -42,7 +42,7 @@ fn six_pages_render_in_order_in_both_windows() {
         assert_eq!(app.title(main), format!("OmaAsus · {}", page.label()));
         drop(app.view(main));
     }
-    assert_eq!(app.session.sample.number, 1);
+    assert_eq!(app.session.telemetry.snapshot().sample_number(), 0);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn tray_only_session_retains_shared_state_and_can_expand_into_a_new_main() {
     send(&mut app, Message::Close(old));
     assert!(app.main.id.is_none() && app.quick.id.is_none());
     send(&mut app, Message::SelectProfile(Profile::Performance));
-    send(&mut app, Message::Tick);
+    send(&mut app, Message::Rate(4));
     send(&mut app, Message::ToggleQuick);
     send(&mut app, Message::Navigate(Surface::Quick, Page::Graphics));
     send(&mut app, Message::ToggleQuick);
@@ -78,7 +78,7 @@ fn tray_only_session_retains_shared_state_and_can_expand_into_a_new_main() {
     assert_ne!(app.main.id.unwrap(), old);
     assert_eq!(app.main.page, Page::Graphics);
     assert_eq!(app.session.profile, Profile::Performance);
-    assert_eq!(app.session.sample, model::Sample::simulated(2));
+    assert_eq!(app.session.hz, 4);
 }
 
 #[test]
@@ -97,19 +97,16 @@ fn losing_the_tray_restores_access_and_last_close_keeps_a_window() {
 }
 
 #[test]
-fn a_tick_is_one_sample_even_with_both_windows_open() {
+fn one_sampling_rate_and_two_independent_routes() {
     let mut app = running();
+    assert_eq!(app.demand().period().as_millis(), 500);
     send(&mut app, Message::ToggleQuick);
-    let before = app.session.sample;
-    send(&mut app, Message::Tick);
-    let after = app.session.sample;
-    assert_eq!(SAMPLE_INTERVAL.as_millis(), 500);
-    assert_eq!(after.number, before.number + 1);
-    assert_ne!(after.cpu_tctl_c, before.cpu_tctl_c);
-    assert_ne!(after.rx_edge_c, before.rx_edge_c);
-    assert_ne!(after.cpu_fan_rpm, before.cpu_fan_rpm);
-    assert_ne!(after.gpu_fan_rpm, before.gpu_fan_rpm);
-    assert_ne!(after.cpu_fan_rpm, after.gpu_fan_rpm);
+    send(&mut app, Message::Navigate(Surface::Quick, Page::Processor));
+    send(&mut app, Message::Rate(5));
+    assert_eq!(app.demand().period().as_millis(), 200);
+    assert_eq!(app.demand().main, Some(Page::Dashboard));
+    assert_eq!(app.demand().quick, Some(Page::Processor));
+    assert_eq!(app.session.telemetry.snapshot().sample_number(), 0);
 }
 
 #[test]

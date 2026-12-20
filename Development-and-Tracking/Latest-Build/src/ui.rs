@@ -1,4 +1,4 @@
-//! The frame owns the shared status strip. Pages are deliberately empty in H001.
+//! Main and Quick share the same page frame and visual language.
 use iced::{
     Border, Center, Color, Element, Fill, Font, Theme, color,
     widget::{Column, Row, button, column, container, responsive, row, scrollable, space, text},
@@ -6,15 +6,15 @@ use iced::{
 
 use super::{Message, Page, Session, Surface};
 
-const BACKGROUND: Color = color!(0x0b1412);
-const PANEL: Color = color!(0x121f1b);
-const LINE: Color = color!(0x2a4038);
-const MINT: Color = color!(0x77d8b1);
-const WHITE: Color = color!(0xeff2e5);
-const MUTED: Color = color!(0xa1b8ae);
-const AMBER: Color = color!(0xf2c98d);
+pub(crate) const BACKGROUND: Color = color!(0x0b1412);
+pub(crate) const PANEL: Color = color!(0x121f1b);
+pub(crate) const LINE: Color = color!(0x2a4038);
+pub(crate) const MINT: Color = color!(0x77d8b1);
+pub(crate) const WHITE: Color = color!(0xeff2e5);
+pub(crate) const MUTED: Color = color!(0xa1b8ae);
+pub(crate) const AMBER: Color = color!(0xf2c98d);
 
-fn box_style(background: Color, border: Color) -> container::Style {
+pub(crate) fn box_style(background: Color, border: Color) -> container::Style {
     container::Style {
         background: Some(background.into()),
         border: Border {
@@ -26,7 +26,7 @@ fn box_style(background: Color, border: Color) -> container::Style {
     }
 }
 
-fn action(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub(crate) fn action(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let (bg, fg) = match (active, status) {
             (_, button::Status::Pressed) => (color!(0x52b28c), BACKGROUND),
@@ -46,7 +46,7 @@ fn action(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-fn caption(value: impl Into<String>) -> iced::widget::Text<'static> {
+pub(crate) fn caption(value: impl Into<String>) -> iced::widget::Text<'static> {
     text(value.into())
         .font(Font::MONOSPACE)
         .size(11)
@@ -117,111 +117,22 @@ fn tabs(surface: Surface, active: Page) -> Element<'static, Message> {
     rows.into()
 }
 
-fn page_body(page: Page) -> Element<'static, Message> {
-    // Both surfaces dispatch through this slot as individual editors are added.
-    match page {
-        Page::Dashboard
-        | Page::Processor
-        | Page::Graphics
-        | Page::Cooling
-        | Page::Asus
-        | Page::Settings => space::vertical().into(),
-    }
-}
-
-fn metric(
-    label: &'static str,
-    value: u16,
-    unit: &'static str,
-    quick: bool,
-) -> Element<'static, Message> {
-    column![
-        caption(label),
-        row![
-            text(value).size(if quick { 20 } else { 27 }).color(WHITE),
-            text(unit).size(13).color(MUTED)
-        ]
-        .align_y(Center)
-        .spacing(5),
-    ]
-    .spacing(4)
-    .width(Fill)
-    .into()
-}
-
-fn telemetry(session: &Session, quick: bool) -> Element<'static, Message> {
-    let s = session.sample;
-    let metrics = [
-        ("CPU Tctl", s.cpu_tctl_c, "°C"),
-        ("RX 7700S edge", s.rx_edge_c, "°C"),
-        ("CPU fan", s.cpu_fan_rpm, "rpm"),
-        ("GPU fan", s.gpu_fan_rpm, "rpm"),
-    ];
-    let mut strip = column![
-        row![
-            text("Simulated telemetry").size(14).color(AMBER),
-            space::horizontal(),
-            caption(format!("SAMPLE  {:04}", s.number)),
-        ]
-        .align_y(Center)
-    ]
-    .spacing(14);
-    for chunk in metrics.chunks(if quick { 2 } else { 4 }) {
-        let mut line = Row::new().spacing(12);
-        for &(label, value, unit) in chunk {
-            line = line.push(metric(label, value, unit, quick));
-        }
-        strip = strip.push(line);
-    }
-    container(strip)
-        .padding(if quick { 14 } else { 22 })
-        .style(|_| box_style(PANEL, LINE))
-        .into()
-}
-
 pub fn shell(
     surface: Surface,
     page: Page,
     session: &Session,
+    demand: crate::telemetry::Demand,
+    sources: bool,
     tray_missing: bool,
 ) -> Element<'_, Message> {
     let quick = surface == Surface::Quick;
-    let gap = if quick { 12 } else { 22 };
-    let status = if tray_missing {
-        "Hardware helper off · No tray"
-    } else {
-        "Hardware helper off"
-    };
     let workspace = responsive(move |size| {
-        let profile = row![
-            caption("Profile"),
-            text(session.profile.label()).size(13).color(MINT)
-        ]
-        .spacing(7)
-        .align_y(Center);
-        let workspace = column![
-            row![
-                text(page.label())
-                    .size(if quick { 21 } else { 28 })
-                    .color(WHITE),
-                space::horizontal(),
-                profile
-            ]
-            .align_y(Center),
-            page_body(page),
-            telemetry(session, quick),
-            caption(status),
-        ]
-        .spacing(gap);
-        // Keep navigation fixed and reserve room for the scrollbar on short windows.
-        if size.height < 270.0 {
-            scrollable(workspace).spacing(6).height(Fill).into()
-        } else {
-            workspace.height(Fill).into()
-        }
+        let body =
+            crate::readings::content(page, surface, session, demand, sources, size.width >= 760.0);
+        scrollable(body).spacing(6).height(Fill).width(Fill).into()
     });
-    let frame = column![header(quick, tray_missing), tabs(surface, page), workspace,]
-        .spacing(gap)
+    let frame = column![header(quick, tray_missing), tabs(surface, page), workspace]
+        .spacing(if quick { 12 } else { 22 })
         .padding(if quick { 14 } else { 28 })
         .max_width(1440);
     container(frame)

@@ -1,30 +1,49 @@
 mod activation;
 mod model;
+mod readings;
+mod telemetry;
 mod tray;
 mod ui;
 
 use activation::Launch;
 use iced::{Element, Size, Subscription, Task, window};
-use model::{Page, Profile, SAMPLE_INTERVAL, Session};
+use model::{Page, Profile, Session};
+use telemetry::{Demand, Mode};
 
 fn main() -> iced::Result {
     let mut args = std::env::args_os().skip(1);
-    let launch = match (args.next(), args.next()) {
-        (None, None) => Launch::Main,
-        (Some(arg), None) if arg == "toggle" => Launch::Quick,
-        (Some(arg), None) if arg == "--help" || arg == "-h" => {
-            println!("Usage: omaasus [toggle]");
+    let (launch, mode) = match (args.next(), args.next(), args.next()) {
+        (None, None, None) => (Launch::Main, Mode::Live),
+        (Some(a), None, None) if a == "toggle" => (Launch::Quick, Mode::Live),
+        (Some(a), None, None) if a == "--simulate" => (Launch::Main, Mode::Simulation),
+        (Some(a), Some(path), None) if a == "--fixture" => {
+            let root = std::path::PathBuf::from(path)
+                .canonicalize()
+                .ok()
+                .filter(|p| p.is_dir() && p.parent().is_some())
+                .unwrap_or_else(|| {
+                    eprintln!("Choose a fixture directory");
+                    std::process::exit(2)
+                });
+            (Launch::Main, Mode::Fixture(root))
+        }
+        (Some(a), None, None) if a == "--help" || a == "-h" => {
+            println!("Usage: omaasus [toggle | --simulate | --fixture DIR]");
             return Ok(());
         }
         _ => {
-            eprintln!("Usage: omaasus [toggle]");
-            std::process::exit(2);
+            eprintln!("Usage: omaasus [toggle | --simulate | --fixture DIR]");
+            std::process::exit(2)
         }
     };
     iced::daemon(
-        move || App {
-            launch,
-            ..App::default()
+        move || {
+            let mut app = App {
+                launch,
+                ..App::default()
+            };
+            app.session.telemetry.mode = mode.clone();
+            app
         },
         App::update,
         App::view,
@@ -58,10 +77,12 @@ impl Surface {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Message {
     Start,
-    Tick,
+    Redraw,
+    Rate(u8),
+    Sources(Surface),
     Navigate(Surface, Page),
     ToggleQuick,
     ShowMain,
@@ -77,6 +98,7 @@ enum Message {
 struct Window {
     id: Option<window::Id>,
     page: Page,
+    sources: bool,
 }
 
 #[derive(Default)]
@@ -92,6 +114,14 @@ struct App {
 }
 
 impl App {
+    fn demand(&self) -> Demand {
+        Demand {
+            main: self.main.id.map(|_| self.main.page),
+            quick: self.quick.id.map(|_| self.quick.page),
+            hz: self.session.hz,
+        }
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let activation = Subscription::run_with(self.launch, activation::events);
         if !self.started {
@@ -99,7 +129,8 @@ impl App {
         }
         Subscription::batch([
             activation,
-            iced::time::every(SAMPLE_INTERVAL).map(|_| Message::Tick),
+            // Repaint only. The worker owns the acquisition clock.
+            iced::time::every(self.demand().period()).map(|_| Message::Redraw),
             window::close_requests().map(Message::Close),
             window::close_events().map(Message::Closed),
             Subscription::run(tray::events),
@@ -138,16 +169,26 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        self.session.telemetry.update(self.demand());
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         use Message::*;
         match message {
             Start => {
                 self.started = true;
-                return self.show(match self.launch {
+                let open = self.show(match self.launch {
                     Launch::Main => Surface::Main,
                     Launch::Quick => Surface::Quick,
                 });
+                return Task::batch([open, self.session.telemetry.start(self.demand())]);
             }
-            Tick => self.session.tick(),
+            Redraw => {}
+            Rate(hz) => self.session.hz = hz.clamp(1, 5),
+            Sources(Surface::Quick) => self.quick.sources = !self.quick.sources,
+            Sources(Surface::Main) => self.main.sources = !self.main.sources,
             Navigate(Surface::Main, page) => self.main.page = page,
             Navigate(Surface::Quick, page) => self.quick.page = page,
             ToggleQuick => {
@@ -204,6 +245,12 @@ impl App {
             surface,
             page,
             &self.session,
+            self.demand(),
+            if surface == Surface::Quick {
+                self.quick.sources
+            } else {
+                self.main.sources
+            },
             self.tray_online == Some(false),
         )
     }
