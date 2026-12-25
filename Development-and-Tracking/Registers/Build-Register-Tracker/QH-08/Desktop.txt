@@ -1,0 +1,56 @@
+Host omaasus-qt 6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b
+Host desktop-test d479e518361c5fb155051a115f60c1eff488f40bc5cdf8ff3b54f5d142f9e7fc
+6.12.117+deb13-amd64
+Offline TCG desktop uid=1000 gid=1000
+Guest verified omaasus-qt 6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b
+Guest verified desktop-test d479e518361c5fb155051a115f60c1eff488f40bc5cdf8ff3b54f5d142f9e7fc
+Checking the offscreen launcher on its own bus
+Passed: private session bus
+Starting launcher
+Passed launcher
+Checking Wayland in a fresh session
+Passed: private session bus
+Passed: KWin wayland-omaasus-test 1280x800
+KGlobalAccel service: ready
+Starting desktop
+PASS   : Desktop::initTestCase()
+js: OmaAsusFrame 206 49 9 1182 781 desktop-test OmaAsus · FA617NT
+js: OmaAsusFrame 206 12 12 360 410 desktop-test
+js: OmaAsusFrame 206 460 12 360 410 desktop-test
+js: OmaAsusFrame 206 908 12 360 410 desktop-test
+PASS   : Desktop::placement()
+js: OmaAsusFrame 206 908 12 360 410 desktop-test
+PASS   : Desktop::pages()
+js: OmaAsusFrame 206 908 12 360 410 desktop-test
+PASS   : Desktop::savedState()
+js: OmaAsusFrame 206 908 12 360 410 desktop-test
+PASS   : Desktop::execution()
+QINFO  : Desktop::shortcuts() KGlobalAccel delivered toggle-quick
+PASS   : Desktop::shortcuts()
+PASS   : Desktop::cleanupTestCase()
+Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 32399ms
+Passed: Quick left, center and right layer-shell requests with margins
+Passed desktop
+Starting launcher
+js: OmaAsusFrame 222 704 16 560 768 omaasus-qt
+js: OmaAsusFrame 222 49 9 1182 781 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+Passed launcher
+Starting simulated tray
+js: OmaAsusFrame 250 704 16 560 768 omaasus-qt
+js: OmaAsusFrame 250 49 9 1182 781 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 250 704 16 560 768 omaasus-qt
+Passed: repeated main and Quick launch requests retained one owner
+Passed: simulated tray registration and activation method replies
+js: OmaAsusFrame 250 704 16 560 768 omaasus-qt
+Passed: watcher and host loss, re-registration and retained profile
+Passed: clean tray Quit and name release
+js: OmaAsusFrame 281 49 9 1182 781 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+Passed: simulated tray registration and activation method replies
+js: OmaAsusFrame 281 704 16 560 768 omaasus-qt
+Passed: clean tray Quit and name release
+Passed: launch after clean shutdown with fresh simulation
+Passed simulated tray
+QThreadStorage: Thread 0x556ad55244c0 exited after QThreadStorage 7 destroyed
+OMAASUS_GUEST_EXIT=0
+Passed KWin geometry for desktop-test [(12, 12, 360, 410), (460, 12, 360, 410), (908, 12, 360, 410)]
+Passed KWin geometry for omaasus-qt [(704, 16, 560, 768)]

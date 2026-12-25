@@ -471,3 +471,214 @@ real Plasma panel behavior, key events and monitor configurations remain
 unverified. The minimal guest logged a missing applications menu and a
 thread-storage message during shutdown. No live mode, hardware writes,
 privileged hardware operations, release promotion or other branch changes.
+
+## QH-08 · Simulated execution, recovery and presentation timing · 2026-12-25
+
+[Implementation 632d3fadcb2817b111ee1659e831f5b8c700826d](https://github.com/Hieraphant/OmaAsus/commit/632d3fadcb2817b111ee1659e831f5b8c700826d)
+on `Qt-Harness` follows `1f21168b99bdb569e0415f2de6887be3bf749473`.
+The evidence commit adds the register, selected log records, coverage and captures.
+
+### Source and boundaries
+
+- The Rust bridge pins [Ground-Master H007](https://github.com/Hieraphant/OmaAsus/commit/11f00e112f3ea421afbaf8998b04170e0ebf564f)
+  at `11f00e112f3ea421afbaf8998b04170e0ebf564f`. Telemetry tree
+  `3d6077e27712bf0511682f7de7beb56ae4721cbd`. One H007 feed still owns
+  acquisition, routes, ages, failure state and history for the process.
+  The Git source revision is the only lockfile change. All 77 registry
+  entries remain unchanged. No new application or privileged dependency.
+- Reviewed [AMD, ASUS and GPU hardware paths](../../../Verified-Hardware-and-Checklist/Hardware-Paths/),
+  [installed software](../../../Install-Build-Directions/Installed-Software.md) and
+  [interactive checklist v3](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html)
+  with SHA-256 `714b654bab107c207ba67f4c9bce2ab4d769bd22e77ff6c50fb4ffc25d66647c`.
+  [Coverage](QH-08/Coverage.csv) matches all 100 IDs and expected descriptions.
+  Each row identifies the implementation, relevant evidence and boundary.
+  The matrix includes source review and groups of regression cases. It does
+  not claim 100 individual hardware tests.
+- H007 now supplies the sleeping flag to Qt. Unavailable, suspended, stale,
+  zero and recovered readings remain distinct. An unidentified RX channel
+  retains raw caps for diagnosis. Average draw and an actionable range
+  require PPT. One missed refresh after success is stale, two are
+  unavailable. Provider loss invalidates affected fan channels immediately.
+  A wake requires fresh device details. Simulated RX outages also leave
+  gaps on the shared time axis.
+- [Execution](../../../desktop/execution.cpp) queues requests from both
+  windows against an [in-memory device](../../../desktop/simulateddevice.cpp).
+  The device overlays only simulated settings on the shared snapshot.
+  A queued action from the tray checks the latest store even if display
+  polling has stopped with both windows hidden.
+  Fixtures and live mode disable execution. No helper installation, real
+  service invocation, firmware access, hardware writes, privileged
+  operations, promotion or changes to other branches.
+
+### Page coverage and captures
+
+All [nine PNGs](QH-08/Screens.txt) come from the release running under
+KWin Wayland. Each contains Main and Quick at the measured sizes. The
+captured framebuffer includes the unused desktop area. Quick scrolls
+below its tabs. [File digests](QH-08/SHA256SUMS) include the full images.
+
+| Page | QH-08 behavior in Main and Quick | Guest capture |
+|---|---|---|
+| Dashboard | One active profile, separate helper status and pending result. Expand Details for per-request reasons. Quick has one-shot OS requests and independent brightness. | [Dashboard](QH-08/1-Dashboard.png) |
+| Processor | Apply sends changed CPU fields only. Governor precedes EPP, which needs confirmed powersave. Policy bounds gate MHz requests. Save after Apply uses the verified subset. Power runs the behavior command first, retains filled inputs, checks converted values and leaves behavior and PROCHOT unverified. | [Editor](QH-08/2-Processor.png) · [APU comparison](QH-08/9-Processor-APU.png) |
+| Graphics | Independent PCI requests and validated readback. Check status, label and bounds on each dispatch. A valid mode can succeed while the cap is skipped. Saved requests survive sleep, loss and invalid limits. | [Graphics](QH-08/3-Graphics.png) |
+| Cooling | Auto requires an explicit choice. Custom saves eight points, rounds each duty to PWM and verifies the selected fan on the current table. A rejected curve blocks its dependent mode change. Local save and simulated update have separate results. | [Cooling in Custom](QH-08/4-Cooling-Custom.png) |
+| ASUS | Immediate panel and lighting controls. Brightness leaves animation intact. Unknown effect defers speed until selection. H007 maps and sequences the GPU pair. Preview, confirm, recheck, verify Hybrid before continuing, keep confirmed mode across a pending MUX restart and stop on mismatch. SAG remains read-only. | [Pending restart](QH-08/5-ASUS.png) |
+| Settings | Activate, Dashboard, Quick, tray and automatic events use only saved overrides. Startup and resume or charger reapplication default off. An opt-in simulation directory keeps independent profiles-v1.json and simulation.ini. Default simulation stays in memory. | [Settings](QH-08/6-Settings.png) |
+
+[Injected partial failure](QH-08/7-Failure.png) combines sleeping RX
+requests, rejected boost and a slow PPT mismatch. A fan update succeeds
+and the behavior request has no readback. [Recovery](QH-08/8-Retry.png)
+uses the other window after returning the device to Normal. Retry resolves
+saved values again, drops cleared requests and checks current limits.
+The four affected requests run again. Verified and write-only work is
+not resent. A failed manual GPU transition needs a fresh confirmation.
+
+![QH-08 partial profile failure in the guest](QH-08/7-Failure.png)
+
+### Release verification
+
+- CMake 3.31.6, Ninja 1.12.1, GCC 14.2, Qt 6.8.2, Rust and Cargo 1.101.0,
+  LayerShellQt 6.3.4 and KF6GlobalAccel 6.13. Release with tests and
+  both Plasma adapters required. Cargo used the cached Git revision and
+  registry offline. No system packages installed.
+- Application SHA-256 `6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b`.
+  Desktop test SHA-256 `d479e518361c5fb155051a115f60c1eff488f40bc5cdf8ff3b54f5d142f9e7fc`.
+  Each guest boot verifies the installed copies before launch.
+- [H007](QH-08/H007-tests.txt) passed 40 tests from an isolated copy of
+  the pinned telemetry crate. [Release tests](QH-08/Release-tests.txt)
+  passed the three Rust bridge tests and the Qt suites for profiles (9),
+  windows (21), scaling (3) and shortcut recording (3), including Qt setup
+  and cleanup. The host launcher was skipped because the sandbox
+  denied a Unix stream socket. Both private launcher tests passed in the
+  guest. Persistence and malformed-file recovery used temporary directories.
+- [Desktop verification](QH-08/Desktop.txt) used the separate 1280 × 800
+  KWin virtual output. All seven Qt results passed, including execution
+  across both windows, all pages, saved-state checks, three layer-shell
+  positions and a KGlobalAccel trigger. The release executable also passed
+  single-owner forwarding, simulated tray registration, activation, watcher
+  loss and recovery, retained selection, clean Quit and relaunch.
+- [Reproduction procedure](../../../tests/tcg/README.md) documents the
+  measurement, gallery and desktop boots. QEMU 10.0.13 TCG, three virtual
+  CPUs, 2560 MiB RAM, Debian 13 amd64 runtime, kernel 6.12.117,
+  KWin 6.3.6, guest UID 1000, private session bus, no capabilities, network
+  device, host mounts, physical devices or KVM. No live collector was used.
+
+### Performance at 2 Hz
+
+KWin Wayland with QPainter and a nested 1800 × 1080 Xvfb output. The
+application uses Wayland, the Qt Quick software backend and the basic
+render loop. Main has **1100 × 700 client pixels** and a 1106 × 733
+decorated frame at (16, 16). Quick has **460 × 510** at (1324, 16).
+A discarded attempt exposed a second decoration subtraction when Main
+reopened. The driver now sizes each recreated surface and checks both
+exposure flags, both client sizes and the rate before measuring.
+
+Five fresh processes in one boot. First frame runs from immediately
+before process creation to Main's first Qt swap. The fifth process measured
+all states in the order shown. Four seconds to settle, then 60 one-second
+intervals each. CPU is process user plus system time divided by elapsed time.
+100% represents one vCPU. Peak CPU is the largest interval mean. PSS
+comes from 60 process smaps_rollup observations per state. KWin, Xvfb and
+host QEMU are excluded. The test observer is loaded in the application.
+Memory can carry over between states.
+
+First frames in ms were 4582.153, 2314.279, 2371.891, 2506.237, 2573.982. Median startup was **2506.237 ms**.
+
+| 2 Hz state | Seconds | Mean CPU | Peak CPU | Mean PSS | Peak PSS |
+|---|---:|---:|---:|---:|---:|
+| Hidden | 60.003 | 2.45% | 11.00% | 62.94 MiB | 63.17 MiB |
+| Main only | 60.003 | 43.65% | 76.05% | 72.94 MiB | 73.42 MiB |
+| Quick only | 60.004 | 45.73% | 84.02% | 75.59 MiB | 76.44 MiB |
+| Both | 60.004 | 63.35% | 94.99% | 78.19 MiB | 79.11 MiB |
+
+[Raw counters and frame records](QH-08/Measurements.txt) ·
+[Recalculate tables](../../../tests/tcg/report.py)
+
+### Main and Quick synchronization
+
+The new [Dashboard frame](QH-08/1-Dashboard.png) shows 54 °C Tctl,
+43 °C 680M edge and 45 °C RX edge on both surfaces. In the
+[scrolled Processor frame](QH-08/9-Processor-APU.png), both surfaces
+show 25.4 W fast PPT, 18 W native package, 50 °C CPU core and 2.0 s APU age.
+
+The [QH-07 Dashboard](QH-07/1-Dashboard.png) shows CPU load 38% versus
+15% and RX draw 31 W versus 28 W. The [Processor capture](QH-07/2-Processor.png)
+shows fast PPT 14.4 W versus 20.4 W with ages 0.6 s and 2.2 s. These
+are comparisons of the same field across surfaces. Native package and
+fast PPT are different readings with independent sample times.
+
+The [QH-07 replay](QH-08/QH-07-baseline.txt) verified the earlier release
+hash and probed bound labels at synchronization and the corresponding
+frame swaps. All 69 paired samples agreed. Quick missed one publication
+at 2 Hz and one at 5 Hz. The median Dashboard swap gap was 74.9, 86.1
+and 119.1 ms at 1, 2 and 5 Hz. Processor at 2 Hz had a 22.5 ms median.
+The earlier screenshots have no frame IDs. Independent presentation of
+different sample generations is consistent with the evidence. The
+precise sequence of those old frames cannot be reconstructed.
+
+The first QH-08 measurement found a second source of lag. Repeated
+access to nested maps from QML consumed much of a virtual CPU. Qt now
+converts readings and changed traces once per publication and shares
+each JS object between both windows. The [earlier run](QH-08/Before-conversion.txt)
+used the same measurement procedure. It averaged 99.16% CPU for Main
+and 101.63% for Quick. Its 2 Hz median native-to-Main swap latencies
+were 658.9 ms on Dashboard and 1337.8 ms on Processor.
+
+QH-08 polls the immutable feed on the GUI thread every 30 ms while visible.
+If both surfaces are exposed, each new publication requests both frames.
+Qt acknowledges the generation actually synchronized by each surface.
+The next publication waits for both swaps, coalescing intervening samples.
+Hiding, navigation and a 750 ms timeout prevent a stalled surface from
+indefinitely blocking the other. The Rust worker keeps its own schedule.
+
+Times in milliseconds give median / p95 / maximum. Frames count first swaps for a published native sample.
+
+| Page | Hz | Published | Main | Quick | Paired | Unequal | Acquisition to Main | Acquisition to Quick | Swap gap |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Dashboard | 1 | 15 | 15 | 15 | 15 | 0 | 175.3 / 419.0 / 419.0 | 256.4 / 504.4 / 504.4 | 82.7 / 106.6 / 106.6 |
+| Dashboard | 2 | 30 | 30 | 30 | 30 | 0 | 177.6 / 240.7 / 384.6 | 267.8 / 363.0 / 474.6 | 86.7 / 115.3 / 122.3 |
+| Dashboard | 5 | 52 | 52 | 52 | 52 | 0 | 286.3 / 377.8 / 417.3 | 371.2 / 474.6 / 479.3 | 97.1 / 128.2 / 147.7 |
+| Processor | 1 | 15 | 15 | 15 | 15 | 0 | 190.2 / 333.2 / 333.2 | 218.2 / 330.8 / 330.8 | 27.8 / 46.4 / 46.4 |
+| Processor | 2 | 30 | 30 | 30 | 30 | 0 | 150.6 / 308.4 / 357.4 | 175.4 / 331.4 / 331.7 | 21.6 / 35.7 / 42.2 |
+| Processor | 5 | 75 | 75 | 75 | 75 | 0 | 152.1 / 201.3 / 232.3 | 169.1 / 231.3 / 257.6 | 23.3 / 40.3 / 51.5 |
+
+**All 217 published native sequences reached both surfaces.** Each pair
+agreed on both checked labels. No tested pair used an unavailable or stale
+placeholder. At 2 Hz the median gap between swaps was 86.7 ms for Dashboard
+and 21.6 ms for Processor. At 1 and 2 Hz, both pages displayed every native
+sequence in the measured spans. Processor also presented all 75 sequences
+at 5 Hz.
+
+**Dashboard throughput is limited at 5 Hz in this guest.** Its paired
+sequence range covered 75 native samples in 15 seconds. Both surfaces
+displayed the same 52 of them (3.47 pairs/s). The other 23 were coalesced
+before publication. The median gap was 97.1 ms and the largest was 147.7 ms.
+An arbitrary compositor screenshot can still fall between swaps. This is
+a remaining presentation limit under TCG, even though there were no
+one-sided publications in the measured windows. These short runs do not
+establish native rendering speed or a universal performance improvement.
+
+The timing window is 15 seconds per page and rate. The observer compares
+CPU Tctl and CPU load on Dashboard, fast PPT and native package on
+Processor. It checks Qt text at scene synchronization, including controls
+below the fold. Native latency starts from the Tctl sample age at snapshot
+visit, with millisecond resolution. The two timestamps for a pair are
+the first frame swaps carrying that native sequence. Separate Wayland
+surfaces cannot guarantee atomic compositor scanout. These measurements
+do not represent the age of the slower APU source or physical panel delay.
+
+### Outstanding requirements
+
+- Sustained 5 Hz Dashboard presentation with both windows open remains
+  unverified outside TCG. The emulated guest achieved 3.47 paired frames/s.
+- Physical helper transport, permissions, real CLI execution, device-specific
+  failure modes and physical readback need a separately authorized objective.
+  This run exercised a Rust-backed simulation and isolated fixtures only.
+- Resume, charger change and restart are explicit simulated events. Restart
+  state belongs to the running simulator. No OS suspend, reboot, login
+  hook, AC event or firmware persistence was exercised.
+- The tray host is simulated. Physical keys, a real Plasma panel, GPU
+  acceleration and native laptop performance remain unverified. The minimal
+  guest reports a missing applications menu and a Qt thread-storage warning
+  at shutdown. Neither changed the test exit status.

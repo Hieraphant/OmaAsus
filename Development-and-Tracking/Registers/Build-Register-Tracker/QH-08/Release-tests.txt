@@ -1,0 +1,54 @@
+running 3 tests
+test tests::both_pages_and_the_shared_rate_are_independent ... ok
+test tests::firmware_preview_uses_hybrid_and_restart_boundaries ... ok
+test tests::invalid_fixture_never_falls_back ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : Desktop::initTestCase()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+PASS   : Desktop::shortcuts()
+PASS   : Desktop::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 663ms
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : Smoke::initTestCase()
+PASS   : Smoke::scaleAndOpacity()
+PASS   : Smoke::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 282ms
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : ProfileTest::initTestCase()
+PASS   : ProfileTest::encodedCommands()
+PASS   : ProfileTest::offlineRetryAndClear()
+PASS   : ProfileTest::partialSaves()
+PASS   : ProfileTest::preserveInactiveSettings()
+PASS   : ProfileTest::fanModesAndUndo()
+PASS   : ProfileTest::exactLimits()
+PASS   : ProfileTest::recovery()
+PASS   : ProfileTest::cleanupTestCase()
+Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 412ms
+Blocked: Unix stream socket preflight: [Errno 1] Operation not permitted
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : Smoke::initTestCase()
+PASS   : Smoke::navigation()
+PASS   : Smoke::sharedState()
+PASS   : Smoke::sharedRoutes()
+PASS   : Smoke::historySurvivesSlowRendering()
+PASS   : Smoke::sharedAcquisition()
+PASS   : Smoke::firmwareAndRefresh()
+PASS   : Smoke::missingStaleAndRecovery()
+PASS   : Smoke::scaleAndOpacity()
+PASS   : Smoke::draftBoundaries()
+PASS   : Smoke::compactGeometry()
+PASS   : Smoke::savedProfiles()
+PASS   : Smoke::simulatedExecution()
+PASS   : Smoke::requestMatrix()
+PASS   : Smoke::firmwareSimulation()
+PASS   : Smoke::automation()
+PASS   : Smoke::sharedEditors()
+PASS   : Smoke::curveGestures()
+PASS   : Smoke::launcherQueue()
+PASS   : Smoke::lifecycleWithoutTray()
+PASS   : Smoke::cleanupTestCase()
+Totals: 21 passed, 0 failed, 0 skipped, 0 blacklisted, 40170ms
