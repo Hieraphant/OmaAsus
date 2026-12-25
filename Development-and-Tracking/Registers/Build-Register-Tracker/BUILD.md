@@ -1,6 +1,6 @@
 # FA617NT build register
 
-[H008](H008/Verification.md) is the current simulation baseline. Live and fixture sessions remain read-only at the device boundary. Earlier entries preserve their original requirements and results.
+[H009](H009/Verification.md) is the current implementation baseline. Hardware execution is disabled. The simulator and mock CLI remain available. Earlier entries preserve their original requirements and results.
 
 ## H001 · Application harness · 2026-12-18
 
@@ -445,3 +445,21 @@ The [execution library](../../Latest-Build/execution) depends only on [shared te
 ### Outstanding requirements
 
 The software-rendered guest showed only 43 of 99 interior IDs at 5 Hz and a large presentation gap at 1 Hz. Shared IDs do not guarantee simultaneous display. Native performance remains unmeasured. Firmware checkpoints are in memory. Real reboot continuation, system event delivery, CLI and helper integration, authorization and physical verification remain outstanding. No hardware writes, privileged operations or release promotion occurred.
+
+## H009 · Hardware backend and desktop verification · 2026-12-25
+
+**Implemented and verified with isolated devices. Physical execution stays disabled.**
+
+[Source commit `e306368b2eec32427b7fc831a81f850bbae58599`](https://github.com/Hieraphant/OmaAsus/commit/e306368b2eec32427b7fc831a81f850bbae58599) · [Reusable hardware library](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/hardware) · [Shared planner and simulator](../../Latest-Build/execution)
+
+| Check | Result |
+| --- | --- |
+| [Item 100 and related requirements](H009/Coverage.md) | Added an independent Rust device backend, CLI, D-Bus helper, policy definitions, fresh validation, readback and selective recovery. Kept physical entry points disabled and retained both simulator and mock CLI. No new third-party packages. |
+| ASUS GPU Mode | All six directed transitions tested between Integrated, Hybrid and Ultimate. Manual only. Stop on error or inconsistent readback. Use the recorded boot identity and explicit verification after a MUX change. No GPU Mode in profiles or general Retry. SAG remains read-only. |
+| [Release checks](H009/Verification.md) and [test output](H009/Tests.txt) | 85 matched inputs on Building-grounds. Testing-Ground passed 153 release tests and one private-bus test with mock authorization, device responses and OS power service. The timed GUI matched the final build byte for byte. |
+| [Performance](H009/Performance.md) and [reproduction](H009/Performance-Verification.md) | QEMU TCG, three vCPUs, 2560 MiB, KWin Wayland, software rendering. Four 60-second runs at 2 Hz. Both Dashboards averaged 51.23% of one emulated CPU and 25.47 MiB PSS. Median visible startup was 578.5 ms across five launches. |
+| [Composited samples](H009/Measurements.txt) and [screenshots](H009/Screenshots.md) | One minute per page and rate on Dashboard and Processor at 1, 2 and 5 Hz. All 959 interior IDs appeared on both surfaces. Each page delivered 300 of 300 at 5 Hz. |
+
+### Outstanding requirements
+
+The 1 Hz Dashboard presentation gap remains measurable at 170.9 ms median and 390.9 ms p95. The short H008 control and the longer H009 measurement differ in duration. Full native performance is unknown. The [documentation decisions](H009/Coverage.md#documentation-decisions) record boost scope, numerical EPP and MUX visibility before restart. System service installation, real authorization, live GUI dispatch, firmware timing and physical readback require later authorization. No physical writes, privileged operations or release promotion occurred.
