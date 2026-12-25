@@ -19,7 +19,13 @@ session bus forwards the window action to the existing process.
 | --- | --- |
 | No source option | H003 synthetic files through the shared parsers. |
 | `--fixture /path/to/tree` | A local directory containing captured `sys/`, `proc/`, `services/` and `ryzenadj.txt` inputs. Missing inputs stay unavailable. |
-| `--read-only` | Explicit live collection as the signed-in user. H003 reads available kernel files, probes service presence and requests the installed RyzenAdj report without elevation. |
+| `--read-only` | Explicit live collection. H003 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
+
+Use simulation or a fixture for unprivileged testing. The [installation baseline](Install-Build-Directions/Installed-Software.md#ryzenadj)
+installs `/usr/local/bin/ryzenadj` as root with mode `4755`. Live collection calls
+that executable with `--info --dump-table`, so the report can run with elevated
+privileges even when Qt starts as the desktop user. Live collection was excluded
+from verification.
 
 The two offline modes avoid the live collectors. No fixture directory is bundled.
 The [window tests](tests/smoke.cpp) construct temporary examples including binary

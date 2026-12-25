@@ -94,7 +94,7 @@ In another Konsole tab, toggle Quick.
 
 Left-click the **OmaAsus Qt · Simulation** tray icon to toggle Quick. Middle-click opens the main window. Right-click and choose **Quit OmaAsus Qt** to exit.
 
-To change the source, quit first. The command-line option `--fixture /path/to/tree` reads a local fixture. The optional `--read-only` mode uses the installed collectors without elevation. Never combine these options. Inaccessible readings show an error. The application never falls back to simulated data.
+To change the source, quit first. The command-line option `--fixture /path/to/tree` reads a local fixture. The optional `--read-only` mode invokes the installed RyzenAdj report command. The documented installation makes that executable setuid root. Use simulation or a fixture for unprivileged verification. Never combine these options. Inaccessible readings show an error. The application never falls back to simulated data.
 
 ## Update
 
