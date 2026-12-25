@@ -156,3 +156,61 @@ used the workload executable. These are sandbox measurements.
 - Hardware control, saved profiles, Apply, Retry and restart actions remain
   outside this read-only objective. There were no hardware writes, privileged
   hardware operations, system installations, tags or release promotion.
+
+## QH-04 · Release captures and virtual desktop · 2026-12-25
+
+Verified the [QH-03 application](https://github.com/Hieraphant/OmaAsus/commit/d231a3fc4dd1932fea0f5b369a4e7a53689ac1c0)
+from [checkout 6877644](https://github.com/Hieraphant/OmaAsus/commit/68776445fda73ce8207eb19b9d5e1a3722c5a03b)
+with the same H003 pin `70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e`.
+The release executable, production sources and application dependencies
+are unchanged. This follow-up retains the test tools and procedures.
+
+### Release screenshots
+
+The [standalone Qt capture plugin](../../../tests/capture/README.md) loaded
+into the running `omaasus-qt` release. It clicked all six tabs in main
+and Quick and captured their actual client areas with the Qt 6.8.2 software
+renderer. The run produced 37 original PNGs across 12 window and page
+combinations, including overlapping scroll positions. The 1× screen
+was 1920 × 1200, main was 1280 × 1024 and Quick was 560 × 1040.
+The separate offline gallery and ZIP were checked against all 37 images.
+Default H003 simulation ran continuously at 2 Hz. Missing simulated
+fields stay unavailable. Desktop services were disabled for these
+offscreen captures.
+
+### Virtual desktop
+
+Reproduced the [earlier assessment](Qt-Assessment.md) with the
+[offline guest procedure](../../../tests/tcg/README.md). Only the test
+environment needs the [Debian package cache](../../../tests/tcg/debian13-amd64.sha256).
+Verified all 35 add-on archives against the signed Debian 13.8 indexes.
+Staging rejected a corrupt archive and refused to reuse an existing
+output directory. A clean extraction produced a bootable initramfs. QEMU 10.0.13 ran Linux 6.12.117 under TCG with no
+network, disk, host share or hardware passthrough. The desktop ran as UID
+1000 with no effective capabilities. KWin 6.3.6 exposed a 1280 × 800
+Wayland output on a private session bus.
+
+| Check | Observed result |
+| --- | --- |
+| Host | Recorder, telemetry, windows and scaled passed. The launcher skipped because AF_UNIX returned EPERM. Its offscreen and Wayland paths both passed on separate private guest buses. |
+| Release windows | KWin observed main and Quick from the same release PID. Quick measured 560 × 768 at (704, 16), leaving a 16 px margin on the top, right and bottom. |
+| [Placement](../../../tests/desktop.cpp) | Both windows exposed and the Quick grab succeeded. The Wayland trace verified anchors and 12 px margins. The [KWin observer](../../../tests/tcg/geometry.js) confirmed the 360 × 410 panel at (12, 12), (460, 12) and (908, 12). The test waits for the compositor at each position. |
+| Shortcut | The real editor and KGlobalAccel registered a key. Cancellation and a rejected conflict retained it. Local activation and a service-delivered `toggle-quick` each toggled visibility. Clearing removed the binding. All four Qt desktop entries passed, including setup and cleanup, with zero skips. |
+| [Single instance](../../../tests/launcher.sh) | Quick-first launch, ShowMain and ToggleQuick succeeded. Four repeated main and Quick launches retained the same D-Bus owner. |
+| [StatusNotifier](../../../tests/tray.py) | The simulated watcher and host registered one item. Both activation methods replied. Watcher and host loss withdrew the item. Re-registration preserved Performance. Quit released both names. A fresh simulation restarted and quit cleanly. |
+
+The guest compared both SHA-256 digests before launch. The QEMU runner
+also checked the guest exit marker and KWin frame records. Both exited 0.
+
+| Release target | SHA-256 |
+| --- | --- |
+| `omaasus-qt` | `e93815feba728e724b32d24f355c6a9c3d0c80e8941834a28ab1926d740c2f7f` |
+| `desktop-test` | `361fb09003d6e0d32b1509378564bef20d4c8e59cd5ea793b71731947eec6858` |
+
+A repeat run caught a transient D-Bus UnknownMethod during tray withdrawal.
+The test now retries until the interface, object or owner is gone. KWin
+logged a missing applications menu and a thread-storage warning on exit
+in the minimal guest. These checks cover the virtual session. A full Plasma
+panel, physical keyboard delivery, monitor scaling, blending and live
+FA617NT telemetry remain unverified. No host installation, hardware writes,
+privileged hardware operations or release promotion occurred.

@@ -2,6 +2,8 @@
 #include "plasma.h"
 
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDBusReply>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QKeySequenceEdit>
@@ -9,6 +11,7 @@
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QSignalSpy>
 #include <QTest>
 #ifdef HAVE_LAYER_SHELL_QT
 #include <LayerShellQt/Window>
@@ -52,9 +55,14 @@ static bool record(Session &session, const QKeySequence &key, const QString &cho
 
 class Desktop final : public QObject {
     Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.omaasus.TestFrames")
     Session session;
+    QString lastFrame;
 public:
     bool blocked = false;
+
+public slots:
+    Q_SCRIPTABLE void Observe(const QString &frame) { lastFrame = frame; }
 
 private slots:
     void initTestCase()
@@ -78,10 +86,20 @@ private slots:
         session.setPanelHeight(410);
         session.setMargin(12);
         auto *quick = session.quickWindow();
+        const bool checkFrames = qgetenv("OMAASUS_CHECK_FRAMES") == "1";
+        if (checkFrames) {
+            auto bus = QDBusConnection::sessionBus();
+            QVERIFY(bus.registerObject("/Frames", this, QDBusConnection::ExportScriptableSlots));
+            QVERIFY(bus.registerService("org.omaasus.TestFrames"));
+        }
         for (int edge = 0; edge < 3; ++edge) {
             session.setEdge(edge);
+            lastFrame.clear();
+            QSignalSpy swaps(quick, &QQuickWindow::frameSwapped);
             session.toggleQuick();
             QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
+            // Exposure can precede the first buffer commit.
+            QTRY_VERIFY_WITH_TIMEOUT(!swaps.isEmpty(), 10000);
             QTRY_COMPARE(quick->size(), QSize(360, 410));
             auto *layer = Layer::get(quick);
             QVERIFY(layer);
@@ -90,6 +108,14 @@ private slots:
             if (edge == 2) anchors |= Layer::AnchorRight;
             QCOMPARE(layer->anchors(), anchors);
             QCOMPARE(layer->margins(), QMargins(edge == 0 ? 12 : 0, 12, edge == 2 ? 12 : 0, 0));
+            if (checkFrames) {
+                // The guest's private KWin observer replies after mapping.
+                // A client frame swap alone may precede compositor placement.
+                const int x[] = {12, 460, 908};
+                const auto expected = QString("%1,%2,12,360,410")
+                    .arg(QCoreApplication::applicationPid()).arg(x[edge]);
+                QTRY_COMPARE_WITH_TIMEOUT(lastFrame, expected, 10000);
+            }
             QVERIFY(!quick->grabWindow().isNull());
             session.toggleQuick();
             QTRY_VERIFY(!quick->isVisible());
@@ -122,6 +148,27 @@ private slots:
         const bool before = session.quickWindow()->isVisible();
         action->trigger();
         QCOMPARE(session.quickWindow()->isVisible(), !before);
+#ifndef TEST_SHORTCUT_REGISTRY
+        // Ask the real service to deliver the named action over the private
+        // bus. A successful dialog or local QAction trigger alone cannot
+        // detect a broken registration-to-window connection.
+        const auto bus = QDBusConnection::sessionBus();
+        const QString service = "org.kde.kglobalaccel";
+        auto lookup = QDBusMessage::createMethodCall(service, "/kglobalaccel",
+                                                      "org.kde.KGlobalAccel", "getComponent");
+        lookup << QCoreApplication::applicationName();
+        const QDBusReply<QDBusObjectPath> component = bus.call(lookup);
+        QVERIFY2(component.isValid(), qPrintable(component.error().message()));
+        auto invoke = QDBusMessage::createMethodCall(service, component.value().path(),
+                                                      "org.kde.kglobalaccel.Component", "invokeShortcut");
+        invoke << action->objectName();
+        QSignalSpy triggered(action, &QAction::triggered);
+        const QDBusReply<void> reply = bus.call(invoke);
+        QVERIFY2(reply.isValid(), qPrintable(reply.error().message()));
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.count(), 1, 10000);
+        QCOMPARE(session.quickWindow()->isVisible(), before);
+        qInfo() << "KGlobalAccel delivered toggle-quick";
+#endif
         QVERIFY(record(session, {}, "Clear"));
         QVERIFY(Plasma::registeredShortcut(action).isEmpty());
         QVERIFY(Plasma::setShortcut(&other, {}));

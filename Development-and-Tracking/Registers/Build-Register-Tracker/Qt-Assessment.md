@@ -2,7 +2,11 @@
 
 20 December 2026 · `Qt-Harness` · historical simulation assessment
 
-For the current read-only implementation, see [QH-03 in the Qt build register](Qt-Harness.md).
+The measurements below describe the December 20 build. See the
+[Qt build register](Qt-Harness.md) for the H003 integration and its
+December 25 desktop verification. The [guest recipe](../../../tests/tcg/README.md)
+and [release screenshot procedure](../../../tests/capture/README.md)
+are retained with the tests.
 
 **The main window and Quick work offscreen and on virtual KWin.** Full [checklist](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html) feasibility remains open. Processor, Graphics, Cooling and ASUS are read-only previews. Single-instance activation requires a session bus. KWin controls placement on Wayland and KGlobalAccel supplies the shortcut service.
 

@@ -75,6 +75,11 @@ The command above requires both KDE adapters. For a plain Qt comparison use a se
 
 CTest runs bridge tests, the shortcut recorder and offscreen Qt tests with the software renderer. The window suite checks both sets of six tabs, fixture recovery, single-stream sampling, firmware readback and graph bounds. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. The optional `OMAASUS_CAPTURE` setting selects an output directory for screenshots from the `windows` test.
 
+To capture all six tabs of both windows from the running release, use the
+[standalone capture plugin](tests/capture/README.md). The [offline KWin
+procedure](tests/tcg/README.md) runs desktop checks inside a disposable
+QEMU TCG guest when host sockets are restricted. Both use simulated data.
+
 For a fair comparison with Iced, use the same FA617NT, Plasma session, monitor scale and 2 Hz stream. Compare a clean release build and a single-page edit separately. Record the active renderer and compare proportional memory from `/proc/<pid>/smaps_rollup` and CPU while showing Dashboard, showing both windows, then hiding both. Check the tray after a Plasma restart, shortcut conflicts, each anchor at 360 and 640 px, and focus after reopening Quick. Keep simulated results separate from physical hardware evidence.
 
 ## Boundaries

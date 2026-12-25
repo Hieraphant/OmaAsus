@@ -48,7 +48,7 @@ def environment(root):
     return env
 
 
-def isolated(root, build, bus_only, slow=False):
+def isolated(root, build, bus_only, slow=False, frames=False):
     try:
         probe(root)
     except OSError as error:
@@ -84,6 +84,8 @@ def isolated(root, build, bus_only, slow=False):
            Path(__file__).resolve(), build, "--child"]
     if bus_only:
         cmd.append("--bus-only")
+    if frames:
+        cmd.append("--frames")
     proc = sp.Popen(cmd, env=env, cwd=root, start_new_session=True)
     try:
         return proc.wait(timeout=1800 if slow else 390)
@@ -174,7 +176,21 @@ def desktop(cmd):
     return result
 
 
-def session(build, bus_only):
+def observe_frames():
+    import dbus
+    bus = dbus.SessionBus(private=True)
+    try:
+        manager = dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting")
+        number = manager.loadScript(str(HERE / "tcg" / "geometry.js"))
+        if number < 0:
+            raise RuntimeError("Could not load KWin geometry observer")
+        observer = bus.get_object("org.kde.KWin", f"/Scripting/Script{number}")
+        dbus.Interface(observer, "org.kde.kwin.Script").run()
+    finally:
+        bus.close()
+
+
+def session(build, bus_only, frames=False):
     expected = "unix:path=" + str(Path.cwd() / "bus")
     address = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "").split(",")[0]
     if os.environ.pop("OMAASUS_ISOLATED_ROOT", None) != str(Path.cwd()) or unquote(address) != expected:
@@ -199,6 +215,9 @@ def session(build, bus_only):
                 status = BLOCKED
             else:
                 checks.append(("simulated tray", [PYTHON, HERE / "tray.py", app]))
+                if frames:
+                    observe_frames()
+                    os.environ["OMAASUS_CHECK_FRAMES"] = "1"
             checks.insert(0, ("desktop", [build / "desktop-test"]))
         for name, cmd in checks:
             print("Starting", name, flush=True)
@@ -228,12 +247,15 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--bus-only", action="store_true", help="test just the launcher offscreen")
     parser.add_argument("--slow", action="store_true", help="extend service waits on emulated CPUs")
+    parser.add_argument("--frames", action="store_true", help="observe frame geometry on virtual KWin")
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.frames and args.bus_only:
+        parser.error("--frames requires the private KWin session")
     if args.child:
-        return session(args.build, args.bus_only)
+        return session(args.build, args.bus_only, args.frames)
     with tempfile.TemporaryDirectory(prefix="oma-") as root:
-        return isolated(Path(root), args.build.resolve(), args.bus_only, args.slow)
+        return isolated(Path(root), args.build.resolve(), args.bus_only, args.slow, args.frames)
 
 
 if __name__ == "__main__":

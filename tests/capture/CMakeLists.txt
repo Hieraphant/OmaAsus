@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(OmaAsusReleaseCapture LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Test)
+add_library(omaasuscapture MODULE capture.cpp)
+target_link_libraries(omaasuscapture PRIVATE Qt6::Quick Qt6::Test)
+set_target_properties(omaasuscapture PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/generic")
