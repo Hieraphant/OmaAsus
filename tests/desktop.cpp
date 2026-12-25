@@ -73,8 +73,12 @@ private slots:
         QVERIFY(QGuiApplication::platformName().startsWith("wayland"));
 #endif
         QVERIFY(session.load());
+        auto *main = session.mainWindow();
+        main->resize(1100, 700);
+        QSignalSpy mainFrames(main, &QQuickWindow::frameSwapped);
         session.showMain();
-        QTRY_VERIFY_WITH_TIMEOUT(session.mainWindow()->isExposed(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(main->isExposed() && !mainFrames.isEmpty(), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(main->size(), QSize(1100, 700), 10000);
     }
 
     void placement()
@@ -111,7 +115,8 @@ private slots:
             if (checkFrames) {
                 // The guest's private KWin observer replies after mapping.
                 // A client frame swap alone may precede compositor placement.
-                const int x[] = {12, 460, 908};
+                const int width = quick->screen()->geometry().width();
+                const int x[] = {12, (width - 360) / 2, width - 372};
                 const auto expected = QString("%1,%2,12,360,410")
                     .arg(QCoreApplication::applicationPid()).arg(x[edge]);
                 QTRY_COMPARE_WITH_TIMEOUT(lastFrame, expected, 10000);
@@ -130,8 +135,13 @@ private slots:
     {
         auto *main = session.mainWindow();
         auto *quick = session.quickWindow();
+        session.setMargin(16);
+        session.setPanelWidth(460);
+        session.setPanelHeight(510);
         session.toggleQuick();
         QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(main->size(), QSize(1100, 700), 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(quick->size(), QSize(460, 510), 10000);
         const QStringList controls{"thermalHistory", "powerGrid", "rx-mode",
                                    "fan-mode", "gpuMode", "sampling-slider"};
         for (int i = 0; i < controls.size(); ++i) {
@@ -167,7 +177,7 @@ private slots:
             quick->setProperty("page", page);
             QCoreApplication::processEvents();
         };
-        // The placement fixture is only 410 pixels tall. Exercise the QML
+        // Some controls are below the fold. Exercise the QML
         // handlers below the fold without depending on compositor scrolling.
         auto press = [](QQuickWindow *win, const QString &id) {
             auto *button = item(win, id);
@@ -321,6 +331,67 @@ private slots:
         QVERIFY(!run->retryable());
         QCOMPARE(value("apu.slow.limit").toDouble(), 35.875);
         QCOMPARE(value("asus.gpu_mode").toString(), "Ultimate");
+        session.toggleQuick();
+        QTRY_VERIFY(!quick->isVisible());
+    }
+
+    void dependencyRecovery()
+    {
+        auto *run = session.execution();
+        auto *book = session.book();
+        auto *main = session.mainWindow();
+        auto *quick = session.quickWindow();
+        auto value = [&](const QString &key) { return session.readings().value(key).toMap().value("value"); };
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        main->setProperty("page", 0);
+        quick->setProperty("page", 0);
+        session.toggleQuick();
+        QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
+        QVERIFY(book->clear("", ""));
+        const QString rx = "0000:03:00.0";
+        book->edit(rx, "cap", "114");
+        QVERIFY(book->save(rx));
+        book->edit("power", "fast", "46");
+        QVERIFY(book->save("power"));
+        QVERIFY(book->selectFanMode("fan.gpu", false, {}));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        run->setScenario(SimulatedDevice::GpuFanFailure);
+        book->activate(book->active());
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QVERIFY2(run->retryable(), qPrintable(run->details().join(" ")));
+        QCOMPARE(value("rx.cap").toInt(), 107);
+        QCOMPARE(value("apu.fast.limit").toDouble(), 46.);
+        QCOMPARE(item(main, "lastApply")->property("text"), item(quick, "lastApply")->property("text"));
+        run->setScenario(SimulatedDevice::Normal);
+        const auto before = run->commands();
+        QVERIFY(QMetaObject::invokeMethod(item(quick, "retry"), "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(run->commands(), before + 2);
+        QCOMPARE(value("rx.cap").toInt(), 114);
+        main->setProperty("page", 4);
+        quick->setProperty("page", 4);
+        run->setScenario(SimulatedDevice::FirmwareFailure);
+        session.previewMode(0);
+        session.confirmMode();
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QVERIFY(run->summary().contains("failed") && !run->retryable() && !run->restart());
+        run->setScenario(SimulatedDevice::Normal);
+        session.previewMode(0);
+        session.confirmMode();
+        QTRY_VERIFY_WITH_TIMEOUT(run->restart(), 10000);
+        run->setScenario(SimulatedDevice::BadPair);
+        run->simulateRestart();
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QVERIFY(run->summary().contains("mismatched") && !run->retryable() && !run->restart());
+        QCOMPARE(value("asus.gpu_mode").toString(), "Ultimate");
+        run->setScenario(SimulatedDevice::Normal);
+        session.previewMode(0);
+        session.confirmMode();
+        QTRY_VERIFY_WITH_TIMEOUT(run->restart(), 10000);
+        run->simulateRestart();
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("asus.gpu_mode").toString(), "Integrated");
+        QVERIFY(!run->restart() && !run->retryable());
         session.toggleQuick();
         QTRY_VERIFY(!quick->isVisible());
     }

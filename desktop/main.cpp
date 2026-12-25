@@ -18,10 +18,15 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addOption({"toggle", "Toggle Quick in the running instance, or start with Quick."});
+    parser.addOption({"mock", "Exercise the shared hardware backend on disposable virtual devices."});
     parser.addOption({"read-only", "Use the live read-only collector instead of simulation."});
     parser.addOption({"fixture", "Read the supplied fixture tree instead of simulation.", "directory"});
     parser.addOption({"simulation-dir", "Use an isolated directory for simulated profiles and automation.", "directory"});
     parser.process(app);
+    if (parser.isSet("mock") && (parser.isSet("fixture") || parser.isSet("read-only"))) {
+        qCritical() << "Mock hardware owns a private virtual device tree. Choose a single source.";
+        return 2;
+    }
     QString simulationDir;
     if (parser.isSet("simulation-dir")) {
         const QFileInfo dir(parser.value("simulation-dir"));
@@ -57,7 +62,8 @@ int main(int argc, char **argv)
         }
     }
     Session session(parser.isSet("read-only"),
-                    parser.isSet("fixture") ? parser.value("fixture") : QString{}, simulationDir);
+                    parser.isSet("fixture") ? parser.value("fixture") : QString{}, simulationDir,
+                    parser.isSet("mock"));
     if (!session.load())
         return 1;
     launcher.start(session, toggle);

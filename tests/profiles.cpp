@@ -1,6 +1,7 @@
 #include "profiles.h"
 #include "execution.h"
 
+#include <memory>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
@@ -49,7 +50,10 @@ private slots:
     void offlineRetryAndClear()
     {
         Profiles book(QString{});
-        Execution run(&book, true);
+        std::unique_ptr<FeedHandle, decltype(&feed_close)> source(feed_open(false, nullptr), feed_close);
+        QVERIFY(source);
+        feed_demand(source.get(), 1, 2, 2);
+        Execution run(&book, source.get());
         QVariantMap snapshot;
         auto field = [&](QString key, QVariant value) {
             snapshot.insert(key, QVariantMap{{"value", value}});

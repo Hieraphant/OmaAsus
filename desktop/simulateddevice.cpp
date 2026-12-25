@@ -5,7 +5,6 @@
 
 namespace {
 const QString rx = "0000:03:00.0", integrated = "0000:78:00.0";
-const QStringList modes{"Integrated", "Hybrid", "Ultimate"};
 Outcome skip(const QString &reason) { return {Outcome::Skipped, reason}; }
 
 bool usable(const QVariantMap &f)
@@ -20,12 +19,15 @@ QString Request::name() const
     return (group == rx ? "RX 7700S" : group == integrated ? "680M" : group) + " · " + key;
 }
 
-QStringList SimulatedDevice::scenarios()
+QStringList SimulatedDevice::scenarios() const
 {
-    return {"Normal", "Helper offline", "RX suspended", "RX missing", "RX sensor is not PPT",
+    QStringList names{"Normal", "Helper offline", "RX suspended", "RX missing", "RX sensor is not PPT",
             "RX maximum 100 W", "Stale CPU policy", "Boost fails, slow PPT mismatch, RX asleep",
             "CPU curve rejected", "GPU pair mismatch", "Unknown effect", "Missing RX limit",
-            "Stale fast PPT", "Firmware pair changed"};
+            "Stale fast PPT", "Firmware pair changed", "GPU curve rejected", "Firmware command rejected"};
+    if (source && feed_is_mock(source))
+        names << "RX cap ignored" << "CPU 10 boost rejected" << "RyzenAdj command rejected";
+    return names;
 }
 
 QVariantMap SimulatedDevice::field(const QString &id) const
@@ -105,214 +107,190 @@ QVariant SimulatedDevice::read(const QString &key) const
     return usable(f) ? f.value("value") : QVariant();
 }
 
-Outcome SimulatedDevice::commit(const QVariantMap &fields, const QString &description, bool mismatch)
-{
-    ++writes;
-    if (!mismatch)
-        registers.insert(fields);
-    else
-        registers[fields.firstKey()] = fields.first().toDouble() + 1;
-    for (auto i = fields.cbegin(); i != fields.cend(); ++i) {
-        const auto actual = read(i.key());
-        if (!actual.isValid())
-            return {Outcome::Failed, i.key() + " readback unavailable"};
-        if (actual != i.value())
-            return {Outcome::Mismatch, i.key() + " requested " + i.value().toString()
-                                       + ", read " + actual.toString()};
-    }
-    return {Outcome::Verified, description};
-}
+namespace {
+// Map profiles-v1 identifiers to the shared allowlist at a single boundary.
+// The PCI identities are part of the request, independent of card indices.
+using Settings = QList<QPair<QString, QString>>;
 
-Outcome SimulatedDevice::cpu(const QString &key, const QVariant &value)
+Settings settings(const Request &request)
 {
-    if (key == "smt") {
-        if (!QStringList{"on", "off"}.contains(read("cpu.smt").toString()))
-            return skip("SMT unavailable");
-        return commit({{"cpu.smt", value.toInt() ? "on" : "off"}}, "SMT read back");
-    }
-    QVariantMap fields;
-    const bool global = key == "boost" && read("cpu.boost").isValid();
-    if (global)
-        fields["cpu.boost"] = value.toInt();
-    for (int i = 0; !global && i < 16; ++i) {
-        const QString id = QString("cpu.core.%1.").arg(i);
-        if (!read(id + key).isValid())
-            return skip(id + key + " stale or unavailable");
-        if (key == "epp" && read(id + "governor") != "powersave")
-            return skip("EPP requires confirmed powersave on every policy");
-        if (key == "min" || key == "max") {
-            const auto lo = read(id + "min_supported"), hi = read(id + "max_supported");
-            const auto other = read(id + (key == "min" ? "max" : "min"));
-            if (!lo.isValid() || !hi.isValid() || !other.isValid()
-                || value.toInt() < lo.toDouble() || value.toInt() > hi.toDouble()
-                || (key == "min" ? value.toInt() > other.toDouble() : value.toInt() < other.toDouble()))
-                return skip("Outside fresh policy bounds or crossed limits");
+    static const QMap<QString, QString> cpu{
+        {"governor", "Governor"}, {"epp", "EPP"}, {"boost", "Core boost"}, {"smt", "SMT"},
+        {"min", "Frequency floor (MHz)"}, {"max", "Frequency ceiling (MHz)"}
+    };
+    static const QMap<QString, QString> power{
+        {"behavior", "Performance mode"}, {"stapm", "STAPM (W)"}, {"fast", "PPT fast (W)"},
+        {"slow", "PPT slow (W)"}, {"apu", "APU slow (W)"}, {"stt_min", "Skin control power (W)"},
+        {"stapm_time", "STAPM time (s)"}, {"slow_time", "Slow time (s)"}, {"core", "Core temperature (°C)"},
+        {"skin_apu", "APU skin (°C)"}, {"skin_dgpu", "dGPU skin (°C)"},
+        {"tdc_vdd", "CPU sustained · TDC (A)"}, {"tdc_soc", "SoC sustained · TDC (A)"},
+        {"edc_vdd", "CPU peak · EDC (A)"}, {"edc_soc", "SoC peak · EDC (A)"},
+        {"prochot", "PROCHOT recovery (raw)"}
+    };
+    const auto &[group, key, value] = request;
+    if (group == "fan.cpu" || group == "fan.gpu") {
+        const auto fields = value.toMap();
+        const auto mode = fields.value("mode");
+        if (!Profiles::validRequest(group, "mode", mode))
+            return {};
+        QString curve = "Auto";
+        if (mode == "Custom (1)") {
+            if (!Profiles::validRequest(group, "curve", fields.value("curve")))
+                return {};
+            QStringList pairs;
+            for (const auto &point : fields.value("curve").toList()) {
+                const auto p = point.toList();
+                pairs << QString("%1°C %2%").arg(p[0].toInt()).arg(p[1].toInt());
+            }
+            curve = "Custom · " + pairs.join(", ");
         }
-        fields[id + key] = key == "epp" || key == "governor" ? QVariant(value.toString()) : QVariant(value.toInt());
+        return {{group == "fan.cpu" ? "Cooling · CPU fan" : "Cooling · GPU fan", curve}};
     }
-    if (key == "boost" && fault == Partial) {
-        ++writes;
-        return {Outcome::Failed, "Boost rejected"};
-    }
-    return commit(fields, value.toString() + " · all policies verified");
-}
-
-Outcome SimulatedDevice::fan(const QString &group, const QVariantMap &options)
-{
-    const auto table = read("fan.table");
-    const auto mode = options.value("mode");
-    if (!table.isValid() || !read(group + ".mode").isValid())
-        return skip("Current firmware table or fan unavailable");
-    if (!Profiles::validRequest(group, "mode", mode))
-        return skip("No explicit fan mode");
-    if (mode == "Custom (1)") {
-        if (!Profiles::validRequest(group, "curve", options.value("curve")))
-            return skip("Eight ordered points required");
-        QVariantMap curve;
-        int index = 0;
-        for (const auto &point : options.value("curve").toList()) {
-            const auto pair = point.toList();
-            const QString prefix = group + ".point" + QString::number(++index);
-            const int pwm = qRound(pair[1].toInt() * 255.0 / 100);
-            curve[prefix + ".temp"] = pair[0].toInt();
-            curve[prefix + ".duty"] = pwm * 100.0 / 255;
-        }
-        for (auto it = curve.cbegin(); it != curve.cend(); ++it)
-            if (!read(it.key()).isValid())
-                return skip("Curve readback unavailable. Mode unchanged.");
-        if (fault == FanFailure && group == "fan.cpu") {
-            ++writes;
-            return {Outcome::Failed, "Curve rejected. Skipped Custom activation."};
-        }
-        const auto outcome = commit(curve, "Curve verified");
-        if (outcome.status != Outcome::Verified)
-            return outcome;
-    }
-    return commit({{group + ".mode", mode}}, table.toString() + " · " + mode.toString());
-}
-
-Outcome SimulatedDevice::execute(const Request &r)
-{
-    const auto &[group, key, value] = r;
-    if (group == "os" && key == "mode" && QStringList{"Power saver", "Balanced", "Performance"}.contains(value.toString())) {
-        if (!read("system.ppd").isValid())
-            return skip("Power service unavailable");
-        ++writes;
-        return {Outcome::Unverified, "One manual request sent. OS mode is untracked."};
-    }
-    if (fault == Offline || !read("system.helper").isValid())
-        return skip("Helper offline");
-    if (group == "platform" && key == "panel_od" && (value.toString() == "0" || value.toString() == "1")) {
-        if (!read("asus.panel_od").isValid())
-            return skip("Overdrive unavailable");
-        return commit({{"asus.panel_od", value.toInt()}}, "Panel overdrive read back");
-    }
-    if ((group == "fan.cpu" || group == "fan.gpu") && key == "table")
-        return fan(group, value.toMap());
     if (group == "keyboard" && key == "animation") {
-        const auto options = value.toMap();
-        const auto effect = options.value("effect", read("keyboard.effect"));
-        const auto speed = options.value("speed", read("keyboard.speed"));
-        if (!Profiles::validRequest(group, "effect", effect) || !Profiles::validRequest(group, "speed", speed))
-            return skip("Choose an effect and speed. Selection retained.");
-        if (!read("keyboard.max_brightness").isValid())
-            return skip("Keyboard unavailable");
-        return commit({{"keyboard.effect", effect.toInt()}, {"keyboard.speed", speed.toInt()}},
-                      QString("Temporary · 0 %1 0 0 0 %2").arg(effect.toInt()).arg(speed.toInt()));
+        Settings result;
+        const auto fields = value.toMap();
+        for (const auto &[name, v] : fields.asKeyValueRange()) {
+            if (!Profiles::validRequest(group, name, v))
+                return {};
+            if (name == "effect")
+                result.append(QPair<QString, QString>{"Keyboard · Effect", v.toInt() == 10 ? "Strobing" : v.toInt() == 1 ? "Breathing" : "Off"});
+            else if (name == "speed")
+                result.append(QPair<QString, QString>{"Keyboard · Speed", QStringList{"Slow", "Medium", "Fast"}.at(v.toInt())});
+        }
+        return result;
     }
     if (!Profiles::validRequest(group, key, value))
-        return skip("Invalid request");
-    if (group == "keyboard" && key == "brightness") {
-        const auto max = read("keyboard.max_brightness");
-        if (!read("keyboard.brightness").isValid() || !max.isValid() || value.toInt() > max.toInt())
-            return skip("Brightness unavailable or outside bounds");
-        return commit({{"keyboard.brightness", value.toInt()}}, "Level " + value.toString());
+        return {};
+    auto raw = value.toString();
+    if (group == "keyboard" && key == "brightness")
+        return {{"Keyboard · Brightness", QStringList{"Off", "Low", "Med", "High"}.at(value.toInt())}};
+    if (group == "cpu") {
+        if (key == "smt" || key == "boost")
+            raw = value.toInt() ? "On" : "Off";
+        if (key == "epp" && raw.at(0).isDigit())
+            raw.prepend("Custom ");
+        return {{"CPU · " + cpu.value(key), raw}};
     }
-    if (group == "cpu")
-        return cpu(key, value);
-    if (group == "power") {
-        if (key == "behavior") {
-            ++writes;
-            return {Outcome::Unverified, value == "Power saving" ? "--power-saving" : "--max-performance"};
-        }
-        quint32 raw;
-        int scale;
-        if (!Profiles::powerCommand(key, value.toString(), raw, scale))
-            return skip("Invalid command scale");
-        if (key == "prochot") {
-            ++writes;
-            return {Outcome::Unverified, "PROCHOT has no readback"};
-        }
-        const auto id = "apu." + key + (QStringList{"stapm_time", "slow_time", "stt_min"}.contains(key) ? "" : ".limit");
-        if (!read(id).isValid())
-            return skip(id + " stale or unavailable");
-        return commit({{id, double(raw) / scale}}, value.toString() + " · raw " + QString::number(raw),
-                      fault == Partial && key == "slow");
-    }
+    if (group == "power")
+        return {{"RyzenAdj · " + power.value(key), raw}};
     if (group == rx || group == integrated) {
-        const QString prefix = group == rx ? "rx." : "igpu.";
-        const auto status = read(prefix + "status");
-        if (status != "active")
-            return skip(status == "suspended" ? "GPU asleep" : "GPU unavailable");
-        if (key == "mode") {
-            if (!read(prefix + key).isValid())
-                return skip("Mode unavailable");
-            return commit({{prefix + key, value}}, value.toString());
-        }
-        const auto low = read("rx.cap_min"), high = read("rx.cap_max");
-        const int watts = value.toInt();
-        if (read("rx.power_label") != "PPT")
-            return skip("RX channel is not verified PPT");
-        if (!read("rx.cap_range").isValid() || !low.isValid() || !high.isValid()
-            || !read("rx.cap").isValid() || low.toDouble() < 0 || watts < low.toDouble() || watts > high.toDouble())
-            return skip(QString("%1 W outside current RX limits or bounds unavailable").arg(watts));
-        const qint64 microWatts = qint64(watts) * 1000000;
-        return commit({{"rx.cap", microWatts / 1e6}}, QString::number(microWatts) + " µW");
+        const auto label = (group == rx ? "RX 7700S (" : "Radeon 680M (") + group + ") · ";
+        return {{label + (key == "mode" ? "Performance mode" : "Power cap (W)"), raw}};
     }
-    return skip("Unsupported device request");
+    return {};
 }
 
-int SimulatedDevice::modeIndex(const QVariant &mode)
+QString string(TextView view)
 {
-    return modes.indexOf(mode.toString());
+    return QString::fromUtf8(view.data, qsizetype(view.size));
 }
 
-Outcome SimulatedDevice::transition(int start, int target, bool reboot)
+struct Response {
+    QHash<QString, Outcome> results;
+    QVariantMap registers;
+
+    static void result(void *context, TextView key, int32_t status, TextView reason, bool retry)
+    {
+        static_cast<Response *>(context)->results.insert(string(key), Outcome{
+            Outcome::Status(status), string(reason), retry});
+    }
+
+    static void readback(void *context, TextView key, double number, TextView text)
+    {
+        static_cast<Response *>(context)->registers.insert(
+            string(key), std::isfinite(number) ? QVariant(number) : QVariant(string(text)));
+    }
+};
+}
+
+QList<Outcome> SimulatedDevice::execute(const QList<Request> &requests, Operation kind)
 {
-    int current = modeIndex(read("asus.gpu_mode"));
-    if (fault == Offline || !read("system.helper").isValid())
-        return skip("Helper offline");
-    if (reboot) {
-        if (!restartPending())
-            return skip("No pending transition");
-        target = destination;
-        const int expected = pendingMode;
-        pendingMode = -1;
-        if (current != beforeRestart || fault == BadPair || gpu_pair_mode(firmware) != expected)
-            return {Outcome::Mismatch, "Restart pair mismatch. Transition stopped."};
-        current = expected;
-        registers["asus.gpu_mode"] = modes[current];
-    } else if (restartPending() || current < 0 || current != start || target < 0 || target >= modes.size()) {
-        return skip("Starting pair changed or unavailable. Preview again.");
+    if (requests.isEmpty())
+        return {};
+    const bool os = kind == Operation::PowerMode;
+    if (!source || (!os && (fault == Offline || !read("system.helper").isValid())))
+        return QList<Outcome>(requests.size(), skip("Helper offline"));
+    if (os && !read("system.ppd").isValid())
+        return {skip("Power service unavailable")};
+
+    OperationView op{kind, -1, -1, nullptr, 0, ""};
+    switch (fault) {
+    case Partial:
+    case Suspended: op.scenario = "sleep"; break;
+    case Missing: op.scenario = "missing"; break;
+    case WrongSensor: op.scenario = "sensor"; break;
+    case MissingLimit: op.scenario = "limit"; break;
+    case LowerCap: op.scenario = "lower"; break;
+    case FanFailure: op.scenario = "cpu-fan"; break;
+    case GpuFanFailure: op.scenario = "gpu-fan"; break;
+    case ChangedPair: op.scenario = "changed"; break;
+    case BadPair: op.scenario = "mismatch"; break;
+    case FirmwareFailure: op.scenario = "fail"; break;
+    case CapMismatch: op.scenario = "cap-mismatch"; break;
+    case PartialBoost: op.scenario = "cpu-partial"; break;
+    case RyzenFailure: op.scenario = "ryzen-fail"; break;
+    default: break;
     }
-    for (int n = 0; current != target && n < 2; ++n) {
-        const auto step = gpu_preview_step(current, target);
-        const int pair = gpu_pair_bits(step.target);
-        const int delta = gpu_pair_bits(current) ^ pair;
-        if (step.target < 0 || gpu_pair_mode(pair) != step.target || delta != (step.restart ? 1 : 2))
-            return skip("Unsafe firmware transition");
-        ++writes;
-        firmware = fault == BadPair ? gpu_pair_bits(current) : pair;
-        if (step.restart) {
-            beforeRestart = current;
-            pendingMode = step.target;
-            destination = target;
-            return {Outcome::Unverified, "Restart required to verify " + modes[step.target]};
+
+    QList<QPair<QByteArray, QByteArray>> encoded;
+    QStringList resultKeys;
+    QList<Outcome> outcomes;
+    for (const auto &r : requests) {
+        const auto &[group, key, value] = r;
+        auto &out = outcomes.emplaceBack(skip("Invalid request"));
+        auto &name = resultKeys.emplaceBack();
+        if (group == "firmware" && requests.size() == 1 && kind == Operation::Apply) {
+            const auto pair = value.toList();
+            op.kind = key == "restart" ? Operation::Restart : Operation::GpuMode;
+            op.from = pair.at(0).toInt();
+            op.to = pair.at(1).toInt();
+            name = "GPU Mode";
+        } else if (group == "platform" && requests.size() == 1) {
+            op.kind = Operation::Panel;
+            op.to = value.toInt();
+            name = "Panel Overdrive";
+        } else if (os) {
+            op.to = value.toInt();
+            name = "OS power mode";
+        } else if (fault == StalePolicy && group == "cpu" && (key == "governor" || key == "epp")) {
+            out = skip("CPU policy stale");
+        } else if (fault == StaleApu && group == "power" && key == "fast") {
+            out = skip("apu.fast.limit stale");
+        } else if (fault == UnknownEffect && key == "animation" && !read("keyboard.effect").isValid()
+                   && !value.toMap().contains("effect")) {
+            out = skip("Choose an effect. Speed retained.");
+        } else if (fault == Partial && group == "cpu" && key == "boost") {
+            out = {Outcome::Failed, "Boost rejected"};
+        } else if (fault == Partial && group == "power" && key == "slow") {
+            out = {Outcome::Mismatch, "PPT slow ignored by simulated firmware"};
+        } else {
+            for (const auto &[label, raw] : settings(r)) {
+                encoded.append({label.toUtf8(), raw.toUtf8()});
+                name = label; // effect + speed share a single transaction and outcome
+            }
         }
-        if (gpu_pair_mode(firmware) != step.target)
-            return {Outcome::Mismatch, "Firmware pair mismatch. Transition stopped."};
-        current = step.target;
-        registers["asus.gpu_mode"] = modes[current];
     }
-    return {Outcome::Verified, "Confirmed " + modes[current]};
+    QList<SettingView> inputs;
+    for (const auto &[key, raw] : std::as_const(encoded))
+        inputs.append(SettingView{key.constData(), raw.constData()});
+    op.items = inputs.constData();
+    op.count = size_t(inputs.size());
+    Response response;
+    const ExecutionVisitor visitor{&response, Response::result, Response::readback};
+    if ((op.count || op.kind >= Operation::PowerMode) && simulate_batch(source, &op, &visitor, &pending))
+        registers = std::move(response.registers);
+    for (int i = 0; i < requests.size(); ++i) {
+        const auto &r = requests.at(i);
+        auto &out = outcomes[i];
+        if (!resultKeys.at(i).isEmpty())
+            out = response.results.value(resultKeys.at(i), skip("Execution unavailable"));
+        if (!feed_is_mock(source) && ((fault == FanFailure && r.group == "fan.cpu")
+            || (fault == GpuFanFailure && r.group == "fan.gpu")))
+            out = {Outcome::Failed, "Fan update rejected. Mode unchanged."};
+        if (r.key == "behavior" && out.status == Outcome::Unverified)
+            out.reason += r.value == "Power saving" ? " · --power-saving" : " · --max-performance";
+        if (out.status != Outcome::Skipped)
+            ++writes;
+    }
+    return outcomes;
 }

@@ -18,6 +18,60 @@ def spread(values):
     return " / ".join(f"{v/1000:.1f}" for v in (median(ordered), p95, max(ordered)))
 
 
+def pixels(rows, plan):
+    print("Composited first sightings in ms, median / p95 / maximum. "
+          "Delivery counts unique native samples by acquisition time.\n")
+    print("| Page | Hz | Target | Published | Main | Quick | Paired | Unequal | To Main | To Quick | Display gap |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    polls = []
+    for tag, hz in zip("125apz", "125125"):
+        if plan == "probe" and tag not in "5z":
+            continue
+        tab = int(tag in "apz")
+        state = ["1", "1", "1100", "700", "460", "510", hz]
+        require(rows("state", tag) and all(r == state for r in rows("state", tag)), "Wrong state")
+        start, end = (int(rows(k, tag)[0][0]) for k in ("begin", "end"))
+        duration = 6 if plan == "probe" else 60
+        require(end - start == duration*1_000_000, "Incorrect capture duration")
+        count, mid, p95, peak = map(int, rows("poll", tag)[0])
+        polls.append((tag, count, mid, p95, peak))
+        samples = {int(n): int(t) for n,t,p in rows("sample", tag) if start <= int(t) < end}
+        require(samples and max(samples) < 65536, "Missing samples or marker rollover")
+        labels = {}
+        for window, page, seq, at, swap, text in rows("frame", tag):
+            n = int(seq)
+            if n not in samples:
+                continue
+            require(int(page) == tab and samples[n] == int(at) <= int(swap), "Invalid swap")
+            check = 0
+            for byte in text.encode():
+                check = (31*check + byte) & 255
+            key = (int(window), n, check)
+            values = tuple(bytes.fromhex(v).decode() for v in text.split(","))
+            require(len(values) == 2 and all(values), "Missing bound values")
+            require(labels.setdefault(key, values) == values, "Ambiguous marker")
+        main, quick = {}, {}
+        for raw in rows("pixel", tag):
+            win, n, check, when = map(int, raw)
+            if n not in samples:
+                continue
+            require(when >= samples[n], "Negative display latency")
+            key = (win, n, check)
+            require(key in labels, f"Uncorrelated display {tag} {key}")
+            (main, quick)[win].setdefault(n, (when, labels[key]))
+        ids = main.keys() & quick.keys()
+        require(ids, "No externally observed pairs")
+        unequal = sum(main[n][1] != quick[n][1] for n in ids)
+        gap = spread(abs(main[n][0]-quick[n][0]) for n in ids)
+        first, second = [spread(t-samples[n] for n,(t,_) in w.items()) for w in (main, quick)]
+        name = "Processor" if tab else "Dashboard"
+        print(f"| {name} | {hz} | {int(hz)*duration} | {len(samples)} | {len(main)} | {len(quick)} | "
+              f"{len(ids)} | {unequal} | {first} | {second} | {gap} |")
+    print("\nExternal poll intervals in ms, median / p95 / maximum.\n")
+    for tag, count, mid, p95, peak in polls:
+        print(f"- {tag} with {count} polls, {mid/1000:.3f} / {p95/1000:.3f} / {peak/1000:.3f}")
+
+
 def report(path):
     lines = path.read_text().splitlines()
     require("OMAASUS_GUEST_EXIT=0" in lines and "Measurement complete" in lines, "Incomplete guest run")
@@ -55,6 +109,9 @@ def report(path):
                   f"{peak:.2f}% | {mean(pss):.2f} MiB | {max(pss):.2f} MiB |")
         print()
 
+    if rows("pixel"):
+        return pixels(rows, plan)
+    require(not rows("swapStartup"), "Missing composited observation")
     print("Times in milliseconds give median / p95 / maximum. Frames count first swaps for a published native sample.\n")
     print("| Page | Hz | Published | Main | Quick | Paired | Unequal | Acquisition to Main | Acquisition to Quick | Swap gap |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")

@@ -3,13 +3,15 @@
 This branch is a desktop experiment for the ASUS TUF A16 FA617NT on Plasma 6. Run it alongside the Iced work without installing a helper or replacing the working application. The binary, session bus name and shortcut action have their own identities.
 
 **Simulation is the default.** The main window and Quick share one
-[Ground-Master H007 feed](https://github.com/Hieraphant/OmaAsus/tree/11f00e112f3ea421afbaf8998b04170e0ebf564f/Development-and-Tracking/Latest-Build/telemetry).
+[Ground-Master H009 feed](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/telemetry).
 Rust owns the read-only collectors, scheduling, cache, history and page sections.
 The [Qt bridge](core/src/lib.rs) passes complete snapshots to one desktop session.
 Default simulation and fixtures keep profiles in memory. Simulated execution
-uses an in-memory device model. Fixtures and live collection disable execution.
-The application has no hardware writer. An explicitly assigned Plasma shortcut
-can persist through the desktop.
+uses the [shared Rust execution engine](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/execution)
+with in-memory readback. Use `--mock` for the [H009 hardware backend](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/hardware)
+with virtual device paths and command responses. Only the two virtual sources
+accept actions. Physical execution is disabled at build time. An explicitly
+assigned Plasma shortcut can persist through the desktop.
 
 ## Choose a source
 
@@ -18,10 +20,11 @@ session bus forwards the window action to the existing process.
 
 | Launch option | Data source |
 | --- | --- |
-| No source option | H007 synthetic files through the shared parsers. |
+| No source option | H009 synthetic files through the shared parsers. |
+| `--mock` | Disposable H009 hardware with its own initial device values. Both windows use the same telemetry feed and mock. |
 | `--simulation-dir /path/to/test-directory` | Simulated devices with isolated `profiles-v1.json` and `simulation.ini` in an existing writable directory. |
 | `--fixture /path/to/tree` | A local directory containing captured `sys/`, `proc/`, `services/` and `ryzenadj.txt` inputs. Missing inputs stay unavailable. |
-| `--read-only` | Explicit live collection. H007 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
+| `--read-only` | Explicit live collection. H009 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
 
 Use simulation or a fixture for unprivileged testing. The [installation baseline](Install-Build-Directions/Installed-Software.md#ryzenadj)
 installs `/usr/local/bin/ryzenadj` as root with mode `4755`. Live collection calls
@@ -29,11 +32,17 @@ that executable with `--info --dump-table`, so the report can run with elevated
 privileges even when Qt starts as the desktop user. Live collection was excluded
 from verification.
 
-The two offline modes avoid the live collectors. No fixture directory is bundled.
+Simulation, mock and fixture modes avoid live collectors. No fixture directory is bundled.
+`--mock` cannot be combined with `--fixture` or `--read-only`. The backend
+responds to commands in memory. A private temporary directory exports the
+virtual files for the shared collector, so the displayed readings can follow
+the action result on a later poll. A normal exit removes that directory.
+`--simulation-dir` can persist profiles and automation with either virtual
+source. Mock devices start fresh on each launch.
 The [window tests](tests/smoke.cpp) construct temporary examples including binary
 firmware data. The source label and helper status are separate in both windows.
 **Sources** reveals the source, age and any read failure. **Refresh** on Graphics
-or ASUS asks H007 for the corresponding details on its next native poll.
+or ASUS asks H009 for the corresponding details on its next native poll.
 Settings → **Re-check** refreshes inventory and service ownership together
 without starting any services.
 
@@ -62,8 +71,14 @@ Quick offers the everyday controls and a shortcut to full management in Main.
   windows share one curve undo per profile and fan. Drag a point or select
   a point and use the arrow keys. Release and presets save first, then queue
   a simulated update. The current table and RPM come from the feed.
+  The engine evaluates both fan requests before the other settings in a
+  profile. If one fails, dependent increases on that side are skipped.
+  Retry rechecks the saved fan and affected settings against current limits.
 - **ASUS** previews the steps for a manual GPU Mode change. The selection
-  follows the confirmed pair. Confirm a target and use Simulate restart
+  follows the confirmed pair. Integrated and Ultimate go through Hybrid.
+  A rejected change or mismatched pair stops the transition. GPU Mode is
+  excluded from profiles and general Retry. Smart Access Graphics is
+  informational. Confirm a target and use Simulate restart
   at a MUX boundary to verify the pair before continuing. Panel Overdrive
   and lighting changes take effect immediately in simulation. Effect Off stops animation. Brightness Off is separate.
   Save to profile records only explicitly edited selections.
@@ -120,7 +135,7 @@ ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
 "$HOME/OmaAsus-Qt/build/omaasus-qt"
 ```
 
-For an existing checkout, follow [Update](Install-Build-Directions/Current/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake builds a Rust static library. Cargo fetches the pinned H007 revision and its crates on the first build unless already cached. No second checkout or Iced installation is needed. Cargo may refresh its lockfile. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
+For an existing checkout, follow [Update](Install-Build-Directions/Current/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake builds a Rust static library. Cargo fetches the pinned H009 revision and its crates on the first build unless already cached. No second checkout or Iced installation is needed. Cargo may refresh its lockfile. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
 
 The command above requires both KDE adapters. For a plain Qt comparison use a separate build directory, omit both `CMAKE_REQUIRE_FIND_PACKAGE_` options and set `-DENABLE_PLASMA=OFF`. The configure log reports which KDE features were detected. Without LayerShellQt on Wayland, the compositor chooses the position. X11 requests placement within the screen's available geometry. A fallback placement result does not establish KWin behavior.
 
@@ -134,7 +149,7 @@ The command above requires both KDE adapters. For a plain Qt comparison use a se
 
 ## Testing and comparison
 
-CTest runs bridge tests, the shortcut recorder and offscreen Qt tests with the software renderer. The window suite checks both sets of six tabs, fixture recovery, single-stream sampling, firmware readback, graph bounds, editing, fan gestures and profile persistence. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. The optional `OMAASUS_CAPTURE` setting selects an output directory for screenshots from the `windows` test.
+CTest runs bridge and isolated H009 hardware tests, the shortcut recorder and offscreen Qt tests with the software renderer. The window suite checks both sets of six tabs, fixture recovery, single-stream sampling, firmware readback, graph bounds, editing, fan gestures and profile persistence. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. The optional `OMAASUS_CAPTURE` setting selects an output directory for screenshots from the `windows` test.
 
 To capture all six tabs of both windows from the running release, use the
 [standalone capture plugin](tests/capture/README.md). The [offline KWin

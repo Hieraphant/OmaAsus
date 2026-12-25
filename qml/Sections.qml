@@ -14,7 +14,7 @@ ColumnLayout {
     property bool sources: false
     onPageChanged: sources = false
     readonly property string route: compact && page === 0 ? "quick" : String(page)
-    readonly property var readings: session.readings
+    readonly property var readings: groups.length ? session.readings : ({})
     readonly property var groups: sources || (page === 5 && !compact) ? session.routes[route] ?? [] : []
     readonly property bool narrow: width < 690
     spacing: 12

@@ -244,7 +244,15 @@ private slots:
         for (auto *win : {main, quick}) {
             auto *chart = item(win, "thermalHistory");
             QVERIFY(chart);
-            QCOMPARE(chart->property("samples").value<QJSValue>().property("cpu.tctl").toVariant().toList(), native());
+            auto *plot = qobject_cast<HistoryPlot *>(item(win, "historyPlot"));
+            QVERIFY(plot && !plot->samples().isEmpty());
+            const auto &line = plot->samples().first();
+            const auto expected = native();
+            QCOMPARE(line.size(), expected.size());
+            for (int i = 0; i < line.size(); ++i) {
+                QCOMPARE(line[i].ms, expected[i].toMap()["ms"].toLongLong());
+                QCOMPARE(line[i].value, expected[i].toMap()["value"].toDouble());
+            }
         }
     }
 
@@ -805,7 +813,7 @@ private slots:
         QVERIFY(!value("rx.cap").isValid());
         run->retry();
         QTRY_VERIFY(!run->busy());
-        QVERIFY(run->details().join(" ").contains("asleep"));
+        QVERIFY(run->details().join(" ").contains("sleeping"));
         run->setScenario(SimulatedDevice::Normal);
         run->retry();
         QTRY_VERIFY(!run->busy());
@@ -967,6 +975,117 @@ private slots:
         QCOMPARE(run->commands(), before);
     }
 
+    void writeOnlyAndHeldLimit()
+    {
+        Session sim;
+        QVERIFY(sim.load());
+        sim.showMain();
+        sim.toggleQuick();
+        auto *run = sim.execution();
+        auto *book = sim.book();
+        auto value = [&](QString key) { return sim.readings().value(key).toMap().value("value"); };
+        QTRY_COMPARE(value("apu.stapm_time").toDouble(), 1.);
+        QTRY_VERIFY(value("apu.skin_apu.limit").isValid());
+        book->edit("power", "behavior", "Power saving");
+        book->edit("power", "prochot", "0");
+        book->edit("power", "stapm_time", "8");
+        book->edit("power", "fast", "38.125");
+        QVERIFY(book->save("power"));
+        book->activate(book->active());
+        QTRY_VERIFY(!run->busy());
+        QVERIFY2(run->summary().contains("1 mismatched"), qPrintable(run->details().join(" ")));
+        QVERIFY(run->summary().contains("2 unverified"));
+        QCOMPARE(value("apu.fast.limit").toDouble(), 38.125);
+        QCOMPARE(value("apu.stapm_time").toDouble(), 1.);
+        QCOMPARE(book->current()["power"].toMap()["stapm_time"].toString(), "8");
+        const int before = run->commands();
+        book->edit("power", "stapm_time", "1");
+        QVERIFY(book->save("power"));
+        QVERIFY(run->retryable());
+        run->retry();
+        QTRY_VERIFY(!run->busy());
+        QCOMPARE(run->commands(), before + 1);
+        QVERIFY(!run->retryable());
+        QVERIFY(run->summary().contains("2 unverified"));
+    }
+
+    void coolingDependencies_data()
+    {
+        QTest::addColumn<bool>("cpu");
+        QTest::newRow("cpu-side") << true;
+        QTest::newRow("gpu-side") << false;
+    }
+
+    void coolingDependencies()
+    {
+        QFETCH(bool, cpu);
+        Session sim;
+        QVERIFY(sim.load());
+        sim.showMain();
+        sim.toggleQuick();
+        auto *run = sim.execution();
+        auto *book = sim.book();
+        auto value = [&](QString id) { return sim.readings().value(id).toMap().value("value"); };
+        const QString rx = "0000:03:00.0", integrated = "0000:78:00.0";
+        QTRY_COMPARE(value("rx.cap").toInt(), 110);
+        QTRY_COMPARE(value("apu.fast.limit").toInt(), 174);
+        QTRY_VERIFY(value("apu.skin_dgpu.limit").isValid());
+        const auto previous = value("apu.skin_dgpu.limit").toInt();
+        book->edit(rx, "cap", "115");
+        book->edit(rx, "mode", "high");
+        book->edit(integrated, "mode", "profile_peak");
+        book->edit("cpu", "governor", "performance");
+        book->edit("cpu", "smt", 0);
+        book->edit("power", "fast", "175");
+        book->edit("power", "skin_dgpu", QString::number(previous + 1));
+        book->edit("power", "slow", "39");
+        book->edit("power", "behavior", "Max performance");
+        for (const QString &group : QStringList{rx, integrated, "cpu", "power"})
+            QVERIFY(book->save(group));
+        for (const auto &fan : {"fan.cpu", "fan.gpu"})
+            QVERIFY(book->selectFanMode(fan, false, {}));
+        QTRY_VERIFY(!run->busy());
+        run->setScenario(cpu ? SimulatedDevice::FanFailure : SimulatedDevice::GpuFanFailure);
+        book->activate(book->active());
+        QTRY_VERIFY(!run->busy());
+        QVERIFY2(run->retryable(), qPrintable(run->details().join(" ")));
+        QCOMPARE(value("rx.cap").toInt(), cpu ? 115 : 110);
+        QCOMPARE(value("rx.mode").toString(), cpu ? "high" : "auto");
+        QCOMPARE(value("igpu.mode").toString(), cpu ? "auto" : "profile_peak");
+        QCOMPARE(value("cpu.core.0.governor").toString(), cpu ? "powersave" : "performance");
+        QCOMPARE(value("cpu.smt").toString(), "off");
+        QCOMPARE(value("apu.slow.limit").toInt(), 39);
+        QCOMPARE(value("apu.fast.limit").toInt(), cpu ? 174 : 175);
+        QCOMPARE(value("apu.skin_dgpu.limit").toInt(), previous + int(cpu));
+        QCOMPARE(item(sim.mainWindow(), "lastApply")->property("text"),
+                 item(sim.quickWindow(), "lastApply")->property("text"));
+        run->setScenario(SimulatedDevice::Normal);
+        const auto before = run->commands();
+        QVERIFY(press(sim.quickWindow(), "retry"));
+        QTRY_VERIFY(!run->busy());
+        QCOMPARE(run->commands(), before + 4); // Fan and three dependent fields, no write-only behavior.
+        QCOMPARE(value("rx.cap").toInt(), 115);
+        QCOMPARE(value("igpu.mode").toString(), "profile_peak");
+        QCOMPARE(value("apu.fast.limit").toInt(), 175);
+        QCOMPARE(value("apu.skin_dgpu.limit").toInt(), previous + 1);
+        QVERIFY(!run->retryable());
+    }
+
+    void dashboardRemap()
+    {
+        auto *scroll = item(main, "pageScroll");
+        QVERIFY(scroll && press(main, "sources"));
+        QTRY_VERIFY(item(main, "field-cpu.tctl"));
+        scroll->setProperty("contentY", 130);
+        session.hideWindow(false);
+        QTRY_VERIFY(!item(main, "thermalHistory"));
+        QVERIFY(item(quick, "thermalHistory"));
+        session.showMain();
+        QTRY_VERIFY(item(main, "field-cpu.tctl"));
+        QTRY_COMPARE(scroll->property("contentY").toInt(), 130);
+        QVERIFY(press(main, "sources"));
+    }
+
     void firmwareSimulation()
     {
         Session sim;
@@ -985,11 +1104,19 @@ private slots:
         run->setScenario(SimulatedDevice::ChangedPair);
         QTRY_VERIFY(!run->busy());
         QCOMPARE(run->commands(), 0);
+        run->setScenario(SimulatedDevice::FirmwareFailure);
+        sim.previewMode(2);
+        sim.confirmMode();
+        QTRY_VERIFY(!run->busy());
+        QVERIFY(run->summary().contains("failed"));
+        QVERIFY(!run->restart() && !run->retryable());
+        QCOMPARE(mode(), "Hybrid");
         run->setScenario(SimulatedDevice::BadPair);
         sim.previewMode(0);
         sim.confirmMode();
         QTRY_VERIFY(!run->busy());
         QVERIFY(run->summary().contains("mismatched"));
+        QVERIFY(!run->retryable());
         QCOMPARE(mode(), "Hybrid");
         run->setScenario(SimulatedDevice::Normal);
         sim.previewMode(0);
@@ -1141,7 +1268,7 @@ private slots:
             auto *box = item(quick, id);
             QVERIFY(box);
             // The first visible frame can still hold the previous page's
-            // stale detail snapshot. Wait for H007's next device refresh.
+            // stale detail snapshot. Wait for the next shared device refresh.
             QTRY_VERIFY_WITH_TIMEOUT(box->isEnabled(), 5500);
             const QString key = QString(id).section('-', 0, 0) + ".mode";
             const auto level = session.readings().value(key).toMap();

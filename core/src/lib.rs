@@ -1,5 +1,7 @@
 //! Borrow one complete framework snapshot on Qt's thread. No parsing, hardware
 //! access, scheduling, data merging or history accumulation lives in this ABI.
+mod execution;
+mod mock;
 use fa617nt_telemetry::{Demand, Feed, Mode, Page, Store, Value};
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -60,11 +62,14 @@ struct SnapshotInfo {
     native_sample: u64,
     now_ms: i64,
     apu_age_ms: i64,
+    native_age_us: i64,
     apu_stale: bool,
+    routes_changed: bool,
 }
 
 struct FeedHandle {
     feed: Feed,
+    simulator: Option<fa617nt_execution::Engine>,
     demand: Demand,
     start: Instant,
     previous: Option<Arc<Store>>,
@@ -72,6 +77,8 @@ struct FeedHandle {
     revision: u64,
     // Dropped after the demand channel. One runtime per application, never per window.
     _runtime: tokio::runtime::Runtime,
+    // Drop the private fixture only after all reader tasks have exited.
+    lab: Option<mock::Lab>,
 }
 
 fn demand(main: i32, quick: i32, hz: i32) -> Demand {
@@ -90,17 +97,20 @@ fn open(mode: Mode) -> Option<FeedHandle> {
         .enable_all()
         .build()
         .ok()?;
+    let simulator = (mode == Mode::Simulation).then(Default::default);
     let mut feed = Feed::new(mode);
     let demand = demand(-1, -1, 2);
     runtime.spawn(feed.start(demand)?);
     Some(FeedHandle {
         feed,
+        simulator,
         demand,
         start,
         previous: None,
         last_visit: None,
         revision: 0,
         _runtime: runtime,
+        lab: None,
     })
 }
 
@@ -184,11 +194,25 @@ extern "C" fn feed_visit(
         state.revision += 1;
     }
     let age = snapshot.apu_age(now, state.demand);
+    // Sections depend on field IDs only. Avoid rebuilding and sorting
+    // every route while the published hardware inventory is unchanged.
+    let routes_changed = changed
+        && state
+            .previous
+            .as_ref()
+            .is_none_or(|old| !old.keys().eq(snapshot.keys()));
     *info = SnapshotInfo {
         revision: state.revision,
         native_sample: snapshot.sample_number(),
         now_ms: ms(now.duration_since(state.start)),
         apu_age_ms: age.map_or(-1, |(d, _)| ms(d)),
+        native_age_us: snapshot
+            .trace("cpu.tctl")
+            .and_then(|points| points.back())
+            .map_or(-1, |p| {
+                now.saturating_duration_since(p.at).as_micros() as i64
+            }),
+        routes_changed,
         apu_stale: age.is_some_and(|(_, stale)| stale),
     };
     let context = visitor.context;
@@ -230,7 +254,7 @@ extern "C" fn feed_visit(
             (visitor.trace)(context, key.into(), points.as_ptr(), points.len());
         }
     }
-    if changed {
+    if routes_changed {
         for (index, page) in Page::ALL.into_iter().enumerate() {
             // Quick shares every device section. Only Dashboard has extra fields.
             for &quick in if page == Page::Dashboard {
@@ -251,6 +275,8 @@ extern "C" fn feed_visit(
                 }
             }
         }
+    }
+    if changed {
         state.previous = Some(snapshot);
     }
     true

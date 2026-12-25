@@ -83,7 +83,7 @@ Window {
                     }
                     Text {
                         objectName: "helperStatus"
-                        readonly property var helper: root.session.readings["system.helper"]
+                        readonly property var helper: root.session.overview["system.helper"]
                         text: "Helper · " + (helper?.stale ? "Stale"
                               : helper?.value === "Ready (simulated)" ? "Ready" : (helper?.value ?? "Unknown"))
                         textFormat: Text.PlainText
@@ -154,13 +154,46 @@ Window {
                     x: root.inset
                     y: root.inset
                     width: view.width - root.inset * 2
-                    sourceComponent: root.page === 0 ? dashboard : root.page === 5 ? settings : device
-                    Component { id: dashboard; Dashboard { compact: root.compact; session: root.session } }
-                    Component { id: settings; Settings { compact: root.compact; session: root.session } }
-                    Component { id: device; DevicePage { compact: root.compact; session: root.session; page: root.page } }
+                    property real position: 0
+                    property bool detailsOpen: false
+                    property bool sourcesOpen: false
+                    // Load only the requested page. Release the hidden Dashboard
+                    // and retain its expansion/scroll state, including on remap.
+                    function loadPage() {
+                        if (!root.visible || root.visibility === Window.Minimized) {
+                            if (item && root.page === 0 && item.detailsOpen !== undefined) {
+                                detailsOpen = item.detailsOpen
+                                sourcesOpen = item.sourcesOpen
+                                position = view.contentY
+                                source = ""
+                            }
+                            return
+                        }
+                        if (item) return
+                        const props = {compact: root.compact, session: root.session}
+                        if (root.page === 0) {
+                            props.detailsOpen = detailsOpen
+                            props.sourcesOpen = sourcesOpen
+                            setSource("Dashboard.qml", props)
+                            view.contentY = position
+                        } else if (root.page === 5) {
+                            setSource("Settings.qml", props)
+                        } else {
+                            props.page = root.page
+                            setSource("DevicePage.qml", props)
+                        }
+                    }
                 }
             }
         }
     }
-    onPageChanged: view.contentY = 0
+    onVisibilityChanged: content.loadPage()
+    onPageChanged: {
+        content.source = ""
+        content.position = 0
+        content.detailsOpen = false
+        content.sourcesOpen = false
+        view.contentY = 0
+        content.loadPage()
+    }
 }

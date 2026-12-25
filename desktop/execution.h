@@ -20,7 +20,7 @@ class Execution final : public QObject {
     Q_PROPERTY(bool automatic READ automatic WRITE setAutomatic NOTIFY changed)
     Q_PROPERTY(QString osResult READ osResult NOTIFY changed)
 public:
-    Execution(Profiles *book, bool simulation, const QString &directory = {});
+    Execution(Profiles *book, FeedHandle *simulator, const QString &directory = {});
     QVariantMap observe(const QVariantMap &snapshot);
     QVariantMap readings() const { return device.view(); }
     bool enabled() const { return simulation; }

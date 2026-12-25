@@ -4,7 +4,7 @@ Run one command at a time in Konsole on Kubuntu 26.04 x86-64. Check the result b
 
 ## 1. Check the build environment
 
-The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. The H007 library requires Rust 1.88 or newer. Verify the active tools before building.
+The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. The H009 telemetry, execution and hardware libraries require Rust 1.88 or newer. Verify the active tools before building.
 
 ```bash
 cargo --version
@@ -50,8 +50,9 @@ This configuration requires both KDE adapters. Look for `Quick placement via Lay
 
 ## 4. Compile and test
 
-Cargo resolves the shared `fa617nt-telemetry` library at the exact Git revision
-in `core/Cargo.toml`. GitHub and crates.io access are needed for uncached
+Cargo resolves the shared `fa617nt-telemetry`, `fa617nt-execution` and
+`fa617nt-hardware` libraries from a single H009 source revision in
+`core/Cargo.toml`, `e306368b2eec32427b7fc831a81f850bbae58599`. GitHub and crates.io access are needed for uncached
 sources. A populated Cargo cache also works offline. There is no separate
 Iced build, hardware service installation or local Ground-Master path.
 
@@ -72,6 +73,11 @@ Quit any previous Qt harness, then launch the main window in simulation. A secon
 ```bash
 "$HOME/OmaAsus-Qt/build/omaasus-qt"
 ```
+
+For isolated hardware backend tests, quit the first instance before
+starting `"$HOME/OmaAsus-Qt/build/omaasus-qt" --mock`. It runs the shared
+backend with disposable virtual files and simulated command responses.
+The desktop requires no installed helper. Physical execution is disabled.
 
 In another Konsole tab, toggle Quick.
 

@@ -18,17 +18,19 @@
 #include <QFile>
 #include <cmath>
 
-Session::Session(bool live, const QString &fixture, const QString &simulationDir)
-    : m_feed(feed_open(live, fixture.isNull() ? nullptr : QFile::encodeName(fixture).constData()),
+Session::Session(bool live, const QString &fixture, const QString &simulationDir,
+                 bool mockHardware)
+    : m_feed(mockHardware ? (!live && fixture.isNull() ? feed_open_mock() : nullptr)
+                          : feed_open(live, fixture.isNull() ? nullptr : QFile::encodeName(fixture).constData()),
              feed_close),
-      m_sourceName(live ? "Read-only" : fixture.isNull() ? "Simulation" : "Fixture"),
+      m_sourceName(mockHardware ? "Mock hardware" : live ? "Read-only" : fixture.isNull() ? "Simulation" : "Fixture"),
       m_book(live ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
                       + "/profiles-v1.json" : fixture.isNull() && !simulationDir.isEmpty()
                       ? simulationDir + "/profiles-v1.json" : QString(), this),
-      m_execution(&m_book, !live && fixture.isNull(), simulationDir)
+      m_execution(&m_book, !live && fixture.isNull() ? m_feed.get() : nullptr, simulationDir)
 {
     m_qmlReadings = m_engine.newObject();
-    m_qmlTraces = m_engine.newObject();
+    m_overview = m_engine.newObject();
     connect(&m_execution, &Execution::aboutToExecute, this, [this] {
         // A tray request can arrive after minutes with both surfaces hidden.
         if (!m_display.isActive() && m_feed)
@@ -41,7 +43,7 @@ Session::Session(bool live, const QString &fixture, const QString &simulationDir
         setReadings(m_execution.readings());
         emit sampled();
     });
-    m_display.setInterval(30);
+    m_display.setInterval(16);
     connect(&m_display, &QTimer::timeout, this, &Session::present);
 }
 
@@ -84,22 +86,23 @@ QString string(TextView value)
 // Copy the borrowed data completely before notifying either window. Routes
 // have their own signal so value changes leave delegates and focus intact.
 struct Frame {
-    QVariantMap readings, routes, traces;
+    QVariantMap readings, routes;
+    History traces;
 
     static void field(void *context, const FieldView *f)
     {
         QVariantMap reading{
-            {"label", string(f->label)}, {"unit", string(f->unit)},
-            {"source", string(f->source)}, {"error", string(f->error)},
-            {"stale", f->stale}, {"sleeping", f->sleeping}, {"age", qint64(f->ageMs)},
-            {"lastGood", qint64(f->lastGoodMs)}
+            {QStringLiteral("label"), string(f->label)}, {QStringLiteral("unit"), string(f->unit)},
+            {QStringLiteral("source"), string(f->source)}, {QStringLiteral("error"), string(f->error)},
+            {QStringLiteral("stale"), f->stale}, {QStringLiteral("sleeping"), f->sleeping}, {QStringLiteral("age"), qint64(f->ageMs)},
+            {QStringLiteral("lastGood"), qint64(f->lastGoodMs)}
         };
         if (!f->sleeping && std::isfinite(f->number))
-            reading["value"] = f->number;
+            reading[QStringLiteral("value")] = f->number;
         else if (!f->sleeping && f->text.size)
-            reading["value"] = string(f->text);
+            reading[QStringLiteral("value")] = string(f->text);
         if (std::isfinite(f->peak))
-            reading["peak"] = f->peak;
+            reading[QStringLiteral("peak")] = f->peak;
         static_cast<Frame *>(context)->readings.insert(string(f->key), reading);
     }
 
@@ -118,15 +121,7 @@ struct Frame {
 
     static void trace(void *context, TextView key, const PointView *points, size_t count)
     {
-        QVariantList series;
-        series.reserve(qsizetype(count));
-        for (size_t i = 0; i < count; ++i) {
-            QVariantMap point{{"ms", qint64(points[i].ms)}};
-            if (std::isfinite(points[i].value))
-                point["value"] = points[i].value;
-            series.append(point);
-        }
-        static_cast<Frame *>(context)->traces.insert(string(key), series);
+        static_cast<Frame *>(context)->traces.insert(string(key), Series(points, points + count));
     }
 };
 } // namespace
@@ -147,18 +142,18 @@ void Session::present()
     if (!feed_visit(m_feed.get(), &visitor, &info))
         return;
     const bool replaced = info.revision != m_report.value("revision").toULongLong();
-    const bool reroute = replaced && frame.routes != m_routes;
-    const auto sampleUs = visitUs - frame.readings.value("cpu.tctl").toMap().value("age").toLongLong() * 1000;
+    const bool reroute = info.routesChanged && frame.routes != m_routes;
+    const auto sampleUs = visitUs - qMax<int64_t>(0, info.nativeAgeUs);
     setReadings(m_execution.observe(frame.readings));
-    // H007 owns the time axis. If the simulated RX is disabled, retain
+    // The shared feed owns the time axis. If the simulated RX is disabled, retain
     // gaps in its history through recovery without modifying the store.
     if (replaced && m_execution.enabled() && frame.traces.contains("rx.edge")) {
-        const auto edge = frame.traces.value("rx.edge").toList();
+        const auto edge = frame.traces.value("rx.edge");
         const bool missing = !m_readings.value("rx.edge").toMap().contains("value");
         if (missing || !m_rxGaps.isEmpty()) {
             QSet<qint64> gaps;
             for (const auto &point : edge) {
-                const auto stamp = point.toMap().value("ms").toLongLong();
+                const auto stamp = point.ms;
                 if (m_rxGaps.contains(stamp) || (missing && stamp > m_lastRx))
                     gaps.insert(stamp);
             }
@@ -166,21 +161,15 @@ void Session::present()
             for (auto it = frame.traces.begin(); it != frame.traces.end(); ++it) {
                 if (!it.key().startsWith("rx."))
                     continue;
-                auto series = it.value().toList();
-                for (auto &point : series) {
-                    auto data = point.toMap();
-                    if (gaps.contains(data.value("ms").toLongLong())) {
-                        data.remove("value");
-                        point = data;
-                    }
-                }
-                it.value() = series;
+                for (auto &point : it.value())
+                    if (gaps.contains(point.ms))
+                        point.value = qQNaN();
             }
         }
         if (!edge.isEmpty())
-            m_lastRx = edge.last().toMap().value("ms").toLongLong();
+            m_lastRx = edge.last().ms;
     }
-    const bool redraw = replaced && frame.traces != m_traces;
+    const bool redraw = replaced;
     m_report = {{"sampleUs", qint64(sampleUs)}, {"revision", qulonglong(info.revision)}, {"sample", qulonglong(info.nativeSample)},
                 {"now", qint64(info.nowMs)}, {"apuAge", qint64(info.apuAgeMs)},
                 {"apuStale", info.apuStale}};
@@ -188,7 +177,6 @@ void Session::present()
         m_routes = std::move(frame.routes);
     if (redraw) {
         m_traces = std::move(frame.traces);
-        m_qmlTraces = m_engine.toScriptValue(m_traces);
     }
     if (reroute)
         emit routesChanged();
@@ -204,14 +192,60 @@ void Session::present()
     }
 }
 
+// Keep time series as shared native arrays. The diagnostics/tests can
+// explicitly request a full export without paying for it on every frame.
+QVariantMap Session::traces() const
+{
+    QVariantMap result;
+    for (const auto &[key, series] : m_traces.asKeyValueRange()) {
+        QVariantList out;
+        for (const auto &p : series) {
+            QVariantMap point{{"ms", qint64(p.ms)}};
+            if (std::isfinite(p.value))
+                point["value"] = p.value;
+            out.append(point);
+        }
+        result.insert(key, out);
+    }
+    return result;
+}
+
+QJSValue Session::qmlReadings()
+{
+    if (m_qmlReadings.isUndefined())
+        m_qmlReadings = m_engine.toScriptValue(m_readings);
+    return m_qmlReadings;
+}
+
+QJSValue Session::overview()
+{
+    if (m_overview.isUndefined()) {
+        // Do not materialize the per-policy tables and GPU dumps for the
+        // collapsed Dashboard. Sources and device pages use the full object.
+        QVariantMap subset;
+        static const QStringList keys{
+            "system.helper", "keyboard.brightness", "keyboard.max_brightness",
+            "cpu.tctl", "cpu.load", "cpu.fastest", "cpu.package", "igpu.edge",
+            "rx.edge", "rx.power", "rx.busy", "rx.sclk", "fan.cpu.rpm", "fan.gpu.rpm",
+            "apu.core.value", "apu.skin_apu.value", "apu.skin_dgpu.value",
+            "apu.fast.value", "apu.apu.value", "apu.stapm.limit"
+        };
+        for (const auto &id : keys)
+            if (m_readings.contains(id))
+                subset.insert(id, m_readings.value(id));
+        for (auto i = std::as_const(m_readings).lowerBound("aux."); i != m_readings.cend() && i.key().startsWith("aux."); ++i)
+            subset.insert(i.key(), i.value());
+        m_overview = m_engine.toScriptValue(subset);
+    }
+    return m_overview;
+}
+
 void Session::setReadings(QVariantMap fields)
 {
     const int lastBrightness = brightness();
     m_readings = std::move(fields);
-    // Marshal once per publication. Both windows share the same JS object.
-    // Accessing a nested QVariantMap through a QObject property on every
-    // binding evaluation costs more than a single conversion here.
-    m_qmlReadings = m_engine.toScriptValue(m_readings);
+    m_qmlReadings = {};
+    m_overview = {};
     if (brightness() != lastBrightness)
         emit settingsChanged();
     const auto mode = m_readings.value("asus.gpu_mode").toMap();
@@ -288,6 +322,8 @@ bool Session::load()
         qCritical() << "Could not start telemetry. Check the requested source.";
         return false;
     }
+    static const int registered = qmlRegisterType<HistoryPlot>("OmaAsus", 1, 0, "HistoryPlot");
+    Q_UNUSED(registered);
     m_canBind = Plasma::supportsShortcut();
     m_toggle.setParent(this);
     m_toggle.setObjectName("toggle-quick");
@@ -312,6 +348,7 @@ bool Session::load()
         return false;
 
     for (auto *window : {m_main, m_quick}) {
+        window->setPersistentSceneGraph(false);
         // Qt holds the GUI thread during scene synchronization. Carry
         // that generation through the swap, then acknowledge on the GUI thread.
         auto seen = std::make_shared<quint64>(0);

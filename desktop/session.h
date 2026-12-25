@@ -3,6 +3,7 @@
 #include "telemetry.h"
 #include "profiles.h"
 #include "execution.h"
+#include "historyplot.h"
 #include <QElapsedTimer>
 #include <QSet>
 #include <QAction>
@@ -21,7 +22,7 @@ class Session final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QJSValue readings READ qmlReadings NOTIFY sampled)
     Q_PROPERTY(QVariantMap report READ report NOTIFY sampled)
-    Q_PROPERTY(QJSValue traces READ qmlTraces NOTIFY tracesChanged)
+    Q_PROPERTY(QJSValue overview READ overview NOTIFY sampled)
     Q_PROPERTY(QVariantMap routes READ routes NOTIFY routesChanged)
     Q_PROPERTY(QString sourceName READ sourceName CONSTANT)
     Q_PROPERTY(int rate READ rate WRITE setRate NOTIFY settingsChanged)
@@ -43,16 +44,18 @@ class Session final : public QObject {
     Q_PROPERTY(bool trayAvailable READ trayAvailable NOTIFY trayChanged)
 
 public:
-    explicit Session(bool live = false, const QString &fixture = {}, const QString &simulationDir = {});
+    explicit Session(bool live = false, const QString &fixture = {}, const QString &simulationDir = {},
+                     bool mockHardware = false);
     ~Session() override;
     bool load();
     QQuickWindow *mainWindow() const { return m_main; }
     QQuickWindow *quickWindow() const { return m_quick; }
-    QJSValue qmlReadings() const { return m_qmlReadings; }
-    QJSValue qmlTraces() const { return m_qmlTraces; }
+    QJSValue qmlReadings();
+    QJSValue overview();
+    const History &history() const { return m_traces; }
     QVariantMap readings() const { return m_readings; }
     QVariantMap report() const { return m_report; }
-    QVariantMap traces() const { return m_traces; }
+    QVariantMap traces() const;
     QVariantMap routes() const { return m_routes; }
     QString sourceName() const { return m_sourceName; }
     int rate() const { return m_rate; }
@@ -130,13 +133,14 @@ private:
     QVariantMap m_panelGeometry;
     int m_edge = 2, m_width = 560, m_height = 1040, m_margin = 16, m_alpha = 97;
     QTimer m_display;
-    QVariantMap m_readings, m_report, m_traces, m_routes;
+    QVariantMap m_readings, m_report, m_routes;
+    History m_traces;
     QMenu m_menu;
     QSystemTrayIcon m_tray;
     QAction m_toggle;
     QKeySequence m_key;
     bool m_canBind = false, m_hasTray = false;
     QQuickWindow *m_main = nullptr, *m_quick = nullptr;
-    QJSValue m_qmlReadings, m_qmlTraces;
+    QJSValue m_qmlReadings, m_overview;
     QQmlApplicationEngine m_engine;
 };

@@ -5,6 +5,8 @@
 #include <QGenericPlugin>
 #include <QGuiApplication>
 #include <QPointer>
+#include <QPainter>
+#include <QQuickPaintedItem>
 #include <QSocketNotifier>
 #include <QThread>
 #include <QTimer>
@@ -18,13 +20,32 @@ static qint64 nowUs()
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+// Timing phases only. A native sequence plus a check byte of both bound
+// strings travels in the SAME Wayland buffer as the page. Complementary
+// pixels and bookends let the external reader reject a partial copy.
+class Stamp final : public QQuickPaintedItem {
+public:
+    explicit Stamp(QQuickItem *parent) : QQuickPaintedItem(parent) {
+        setPosition({32, 2});
+        setSize({16, 4});
+        setZ(10000);
+    }
+    void paint(QPainter *p) override {
+        const quint32 colors[] = {0x319baf, code, code ^ 0xffffff, 0xae35bd};
+        for (int i = 0; i < 4; ++i)
+            p->fillRect(i * 4, 0, 4, 4, QColor::fromRgb(colors[i]));
+    }
+    quint32 code = 0;
+};
+
 class Probe : public QObject {
     Q_OBJECT
     struct State {
         qint64 sequence = -1, at = 0, previous = -1;
         int page = -1;
         QPointer<QQuickItem> primary, secondary;
-        QByteArray values;
+        QByteArray values, previousValues;
+        Stamp *stamp = nullptr;
     };
     State states[2];
     QQuickWindow *main = nullptr, *quick = nullptr;
@@ -40,6 +61,8 @@ class Probe : public QObject {
             if (QThread::currentThread() != thread())
                 qFatal("Benchmark requires basic render loop");
             auto &s = states[index];
+            if (!observed)
+                return;
             s.sequence = sequence;
             s.at = at;
             const int page = window->property("page").toInt();
@@ -52,6 +75,10 @@ class Probe : public QObject {
                 return v ? v->property("text").toString().toUtf8().toHex() : QByteArray("missing");
             };
             s.values = label(s.primary) + "," + label(s.secondary);
+            quint8 check = 0;
+            for (auto c : s.values)
+                check = check * 31 + c;
+            s.stamp->code = ((s.sequence & 0xffff) << 8) | check;
         }, Qt::DirectConnection);
         connect(window, &QQuickWindow::frameSwapped, this, [this, index, window] {
             const auto time = nowUs();
@@ -61,13 +88,14 @@ class Probe : public QObject {
                 std::printf("ready %lld %d %d\n", time, window->width(), window->height());
                 std::fflush(stdout);
             }
-            if (observed && s.at && s.sequence != s.previous) {
+            if (observed && s.at && (s.sequence != s.previous || s.values != s.previousValues)) {
                 if (s.values.contains("missing") || s.values.startsWith(',') || s.values.endsWith(','))
                     qFatal("Missing bound label in timing probe");
                 std::printf("frame %c %d %d %lld %lld %lld %s\n", phase, index,
                             s.page, s.sequence, s.at, time, s.values.constData());
                 std::fflush(stdout);
                 s.previous = s.sequence;
+                s.previousValues = s.values;
             }
         }, Qt::DirectConnection);
     }
@@ -148,8 +176,9 @@ class Probe : public QObject {
         if (!main)
             return false;
         session = main->property("session").value<QObject *>();
-        if (!session || session->property("sourceName") != "Simulation")
-            qFatal("Simulation required");
+        if (!session || !QStringList{"Simulation", "Mock hardware"}.contains(session->property("sourceName").toString()))
+            qFatal("Offline source required");
+        std::printf("source %s\n", qPrintable(session->property("sourceName").toString()));
         for (auto *w : QGuiApplication::topLevelWindows())
             if (w->objectName() == "quick")
                 quick = qobject_cast<QQuickWindow *>(w);
@@ -187,6 +216,15 @@ class Probe : public QObject {
             phase = cmd;
             const int probe = QByteArray("125apz").indexOf(cmd);
             observed = probe >= 0;
+            for (int i = 0; i < 2; ++i) {
+                auto &stamp = states[i].stamp;
+                if (observed && !stamp)
+                    stamp = new Stamp((i ? quick : main)->contentItem());
+                if (stamp) {
+                    stamp->setVisible(observed);
+                    stamp->update();
+                }
+            }
             const int gallery = QByteArray("DPGCASFRV").indexOf(cmd);
             const int page = probe >= 3 || cmd == 'V' ? 1 : gallery >= 0 && gallery < 6 ? gallery : 0;
             session->setProperty("rate", observed ? "125125"[probe] - '0' : 2);
@@ -219,6 +257,9 @@ private slots:
         const auto stamp = nowUs();
         const auto report = session->property("report").toMap();
         const auto sample = report["sample"].toLongLong();
+        if (observed)
+            for (auto &s : states)
+                s.stamp->update();
         if (sample == sequence)
             return;
         sequence = sample;

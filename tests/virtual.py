@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote
 HERE = Path(__file__).resolve().parent
 PYTHON = "/usr/bin/python3"  # Kubuntu's python3-dbus and python3-gi
 DISPLAY = "wayland-omaasus-test"
-WIDTH, HEIGHT = 1280, 800
+WIDTH, HEIGHT = 1800, 1080
 BLOCKED = 77
 
 
@@ -48,6 +48,19 @@ def environment(root):
     return env
 
 
+def private_bus_config(root):
+    address = "unix:path=" + quote(str(root / "bus"))
+    # No activation directories. Only processes started by this test provide services.
+    config = root / "bus.conf"
+    config.write_text(f"""<busconfig>
+      <type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+      <policy context="default">
+        <allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/>
+      </policy>
+    </busconfig>""")
+    return config
+
+
 def isolated(root, build, bus_only, slow=False, frames=False, child=None):
     try:
         probe(root)
@@ -68,18 +81,10 @@ def isolated(root, build, bus_only, slow=False, frames=False, child=None):
     if slow:
         # TCG may spend tens of seconds in the loader alone.
         env["OMAASUS_TEST_SLOW"] = "1"
-    address = "unix:path=" + quote(str(root / "bus"))
     if not bus_only:
         env.update(QT_QPA_PLATFORM="wayland", XDG_SESSION_TYPE="wayland", WAYLAND_DISPLAY=DISPLAY)
 
-    # No activation directories. Only processes started by this test provide services.
-    config = root / "bus.conf"
-    config.write_text(f"""<busconfig>
-      <type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
-      <policy context="default">
-        <allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/>
-      </policy>
-    </busconfig>""")
+    config = private_bus_config(root)
     cmd = ["dbus-run-session", f"--config-file={config}", "--", PYTHON,
            child or Path(__file__).resolve(), build, "--child"]
     if bus_only:
@@ -218,6 +223,8 @@ def session(build, bus_only, frames=False):
                 if frames:
                     observe_frames()
                     os.environ["OMAASUS_CHECK_FRAMES"] = "1"
+            if (build / "mock-test").is_file():
+                checks.insert(0, ("shared hardware mock", [build / "mock-test"]))
             checks.insert(0, ("desktop", [build / "desktop-test"]))
         for name, cmd in checks:
             print("Starting", name, flush=True)
@@ -227,7 +234,7 @@ def session(build, bus_only, frames=False):
                 print(f"Failed: {name} timed out: {error}", flush=True)
                 code = 1
             if kwin and kwin.poll() is not None:
-                raise RuntimeError(f"KWin exited during {name}")
+                raise RuntimeError(f"KWin exited during {name} with status {kwin.returncode}")
             print({0: "Passed", BLOCKED: "Blocked"}.get(code, "Failed"), name, flush=True)
             if code and status != 1:
                 status = BLOCKED if code == BLOCKED else 1

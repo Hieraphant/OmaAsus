@@ -113,9 +113,11 @@ def withdrawn(bus, service, item):
                                      "org.freedesktop.DBus.Error.UnknownInterface",
                                      "org.freedesktop.DBus.Error.ServiceUnknown"}:
             return True
-        if error.get_dbus_name() == "org.freedesktop.DBus.Error.UnknownMethod":
-            # During teardown Qt can drop Properties.Get before withdrawing
-            # the object. Poll again for definitive removal or name loss.
+        if error.get_dbus_name() in {"org.freedesktop.DBus.Error.UnknownMethod",
+                                     "org.freedesktop.DBus.Error.NoReply"}:
+            # The tray connection can disappear during Properties.Get.
+            # Neither error proves withdrawal. Require removal or name
+            # loss on a subsequent check while the app remains alive.
             return False
         raise
     return False

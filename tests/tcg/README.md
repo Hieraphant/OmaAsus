@@ -88,11 +88,19 @@ NIC, disk, monitor, host mounts, physical devices or KVM. The guest-only
 UID and GID 1000 with no supplementary groups and no new privileges, then
 shuts down the guest. Never execute the guest entry points on the host.
 [start.py](start.py) verifies the account, zero effective capabilities,
-network isolation and the two SHA-256 digests before testing.
+network isolation and the executable SHA-256 digests before testing.
 
-The first run checks the offscreen launcher. A separate private session
-starts KWin with a 1280 × 800 virtual output, software rendering, a fresh
-home and no system bus or D-Bus service activation. Both runs use
+The functional desktop boot uses QEMU's `Nehalem` CPU model. At 1800 × 1080
+with `-cpu max`, the 360 × 410 layer-shell placement probe repeatedly lost
+KWin. The guest reported a fault at a masked AVX2 load in Qt 6.8.2's
+libQt6Gui in the compositor. Removing only AVX2 from `max` gave an invalid
+instruction in QtCore. The complete older model passed placement. This is
+a test environment choice. Capture and measurement boots with the nested
+QPainter compositor keep `-cpu max`. All runs have three vCPUs.
+
+The launcher suite starts with an offscreen test. A separate private session
+starts KWin with a 1800 × 1080 virtual output, software rendering, a fresh
+home and no system bus or D-Bus service activation. Both launcher sessions use
 `virtual.py --slow` for TCG. Inspect the log for all of the following.
 
 - Two responsive private buses and two launcher passes, including a first
@@ -101,9 +109,10 @@ home and no system bus or D-Bus service activation. Both runs use
   center and right top anchors and 12 px margins in the Wayland trace.
 - Two `Passed KWin geometry` lines. The [KWin observer](geometry.js)
   reads each frame rectangle and reports it without moving windows. The
-  360 × 410 test window waits for KWin to confirm (12, 12), (460, 12)
-  and (908, 12) in turn. For the unmodified application the runner checks
-  that the same PID showed main and the 560 × 768 Quick at (704, 16).
+  360 × 410 test window waits for KWin to confirm (12, 12), (720, 12)
+  and (1428, 12) in turn. The page and execution tests use 1100 × 700 Main
+  and 460 × 510 Quick at (1324, 16). For the unmodified launcher the runner checks
+  that the same PID showed main and the 560 × 1040 Quick at (1224, 16).
 - `Desktop::pages()` passes after clicking each tab in both windows, waiting
   for frame swaps, checking a page-specific control and grabbing each window.
 - `Desktop::savedState()` uses session-only simulated settings. It checks a
@@ -171,13 +180,15 @@ and a clean QEMU exit before creating the new file. Compare its digest
 with `QHFRAME` and inspect both windows. This does not test the Plasma
 panel, monitor hardware or native input delivery.
 
-## Reproduce the QH-08 execution and timing checks
+## Reproduce the QH-09 execution and timing checks
 
 The ordinary desktop suite now includes `Desktop::execution()`. It invokes
 Main and Quick controls against the same simulation and checks CPU failure,
 cross-window Retry, readback, a misidentified power sensor, a rejected fan
 curve, a simulated MUX restart, lighting, automation and partial failure.
-It asserts the exact number of reissued commands. The 1280 × 800 launcher,
+It asserts the exact number of reissued commands. `Desktop::dependencyRecovery()`
+adds GPU fan dependencies, a rejected firmware command, mismatched restart
+and a fresh confirmed transition to Integrated. The 1800 × 1080 launcher,
 shortcut, placement and tray suite remains separate from the measurement
 and capture boots below.
 
@@ -196,17 +207,20 @@ run_tcg_release() {
 run_tcg_release --benchmark full >"$work/measurements.txt" 2>&1
 python3 -B tests/tcg/report.py "$work/measurements.txt"
 run_tcg_release --gallery "$work/screens" >"$work/screens.txt" 2>&1
-sha256sum "$work/screens/"*.png
+run_tcg_release --mock --gallery "$work/mock" >"$work/mock.txt" 2>&1
+sha256sum "$work/screens/"*.png "$work/mock/"*.png
 ```
 
-- `--benchmark sync` runs the shorter six-phase timing test with one launch.
-  For a historical comparison, place the earlier executable and matching
-  desktop test in a separate build directory with the current
-  `generic/libqhframe.so`. The old session lacks the new acquisition stamp.
-  The observer estimates it at publication using CPU Tctl age.
+- `--benchmark probe` checks the display reader at 5 Hz on both pages for
+  six seconds each. `--benchmark sync` runs all six 60-second observations
+  with a single launch and skips the process counter phases.
 - `--benchmark full` measures five independent process starts in one guest.
   Start is the monotonic timestamp immediately before process creation.
-  The first Main `frameSwapped` ends startup. The fifth process remains
+  The independent guest script waits for the previous logo to disappear.
+  Startup ends when the mint Main logo and adjacent client background
+  appear in the composited output. It checks both the initial and final
+  window positions. `swapStartup` records the earlier Qt boundary for
+  comparison. The fifth process remains
   running for all four states. Each state settles for four seconds, then the
   guest checks both exposure flags, dimensions and shared rate. Baseline
   plus 60 timed reads yield 60 CPU intervals and 60 PSS observations.
@@ -215,30 +229,85 @@ sha256sum "$work/screens/"*.png
   the largest interval average. PSS uses the same process's
   `smaps_rollup` in KiB divided by 1024. Exclude KWin, Xvfb and host QEMU.
 - The [Qt observer](../observe.cpp) is a test-only generic plugin loaded by
-  the guest with `-plugin qhframe`. It refuses a non-simulation source.
+  the guest with `-plugin qhframe`. It accepts only Simulation and Mock hardware.
   It uses Qt Quick software rendering with the basic render loop,
   KWin Wayland QPainter and an Xvfb-backed 1800 × 1080 output. No application
   X11 connection is used. The Main client is 1100 × 700. With Qt decoration
   KWin sees 1106 × 733 at (16, 16). Quick is 460 × 510 at (1324, 16).
-- During timing, `1 2 5` select Dashboard rates and `a p z` select
-  Processor at 1, 2 and 5 Hz. Each measured interval is 15 seconds after
-  settling. The observer reads the bound labels at scene synchronization
-  and records their UTF-8 bytes in hex at the first swap of a native sample.
-  Dashboard checks Tctl and CPU load. Processor checks APU fast PPT and
-  native package power. Quick scrolls to show the APU readings. Sampling
-  times refer to native data. The independent APU snapshot can be older.
-  A label can be below the fold at these sizes.
-- [report.py](report.py) joins by phase and native sample number. It uses
-  the publication time to choose samples in each interval, including their
-  swaps just after the boundary. It reports both surface counts, paired
-  samples, differing labels, native acquisition to swap and absolute swap
-  separation. Age has millisecond resolution. A swap is the Qt presentation
-  boundary. This test cannot timestamp compositor scanout. The feed may
-  coalesce native samples under load. The requested Hz and the number
-  of rendered frames per second are different quantities.
+- During synchronization timing, `1 2 5` select Dashboard rates and `a p z`
+  select Processor at 1, 2 and 5 Hz. Each interval spans 60 seconds of
+  guest monotonic time after four seconds settling. The independent
+  [guest driver](benchmark.py) also samples for 0.5 s before and one second
+  after the interval, allowing time for the last acquisition to appear.
+- The plugin adds a 16 × 4 opaque strip in each client header during those
+  phases only. It shares the page's Wayland buffer. At synchronization the
+  plugin binds the native sequence and a check byte of both labels to that
+  strip. Dashboard uses Tctl and CPU load. Processor uses APU fast PPT and
+  native package power. Quick scrolls to the APU field. The labels themselves
+  are logged as UTF-8 hex. Some can sit below the fold. The check byte links
+  the displayed buffer to the bound values. This procedure does not OCR text.
+- The other process maps KWin's Xvfb output read-only. It polls the two
+  strips together with a 4 ms sleep, checking bookends and inverse colors
+  to reject partial copies. Geometry and rendering settings must match the
+  values above. `poll` records count, median, p95 and maximum poll interval
+  in microseconds, including guest scheduling delays. These timings measure
+  first observed composition. Physical scanout and panel response are outside
+  this test. A zero gap means both IDs first appeared in the same poll.
+- [report.py](report.py) joins by phase, native ID and label check byte.
+  It counts native acquisitions published during the time window by their
+  acquisition stamp, first displayed samples on each surface and common
+  IDs. It compares both strings for each pair and reports latency and absolute
+  inter-window separation. Acquisition uses the Rust native trace timestamp
+  relative to the monotonic visit clock. The separate APU report can be older.
+  Under load the feed can coalesce updates, and the compositor or observer
+  can miss intermediate frames. Target counts mean requested Hz × duration.
+  Historical logs without pixel records retain their Qt swap analysis.
 - `--gallery` runs a separate release instance at 2 Hz. The plugin changes
   pages and uses the simulated editors. The guest captures the whole
   composited display for six pages, partial failure, selective recovery and
   a scrolled Processor comparison. All nine frames must arrive in order and
   match their guest SHA-256 digests. The host writes the PNGs only after
   a successful guest exit and geometry check.
+
+### Exercise the H009 private helper and virtual devices
+
+Start in the Qt checkout with the function above and a fresh scratch directory.
+The H009 source commit must be present locally. The fetch reads a single
+upstream commit. Skip it for an offline run with that object already cached.
+Use the trusted Rust **library test binary** for `--helper-test`. No service
+installation, running system helper or system bus access is needed.
+
+```sh
+h009=e306368b2eec32427b7fc831a81f850bbae58599
+git fetch --no-tags origin "$h009"
+mkdir -p "$work/h009"
+git archive "$h009:Development-and-Tracking/Latest-Build" telemetry execution hardware |
+    tar -x -C "$work/h009"
+for module in telemetry execution hardware
+do
+    cargo test --release --lib --manifest-path "$work/h009/$module/Cargo.toml" || exit 1
+done
+manifest="$work/h009/hardware/Cargo.toml"
+cargo test --release --lib --manifest-path "$manifest" --no-run --message-format=json >"$work/test-bin.json"
+helper_test=$(python3 -c '
+import json, sys
+paths = [a["executable"] for a in map(json.loads, sys.stdin)
+         if a.get("executable") and a["target"]["name"] == "fa617nt_hardware"]
+assert len(paths) == 1
+print(paths[0])' <"$work/test-bin.json")
+run_tcg_release --helper-test "$helper_test" >"$work/desktop.txt" 2>&1
+```
+
+Only this desktop option includes the extra H009 and Qt mock test binaries.
+The guest starts a separate private bus with no activation directories for
+`protocol::tests::private_session_mock_helper`. It uses test authorization,
+mock hardware and simulated power services. Require the named test to pass
+in the log. The launcher and KWin checks each get a fresh private bus.
+`MockHardware` shares the production Qt components across two Wayland windows.
+It exercises failed per-core writes, rejected RyzenAdj commands, independent
+GPU controls, changed limits, fan dependencies, manual GPU Mode, keyboard,
+panel, profile activation and simulated resume. Require `Passed shared hardware
+mock`, `Passed desktop`, `Passed simulated tray` and `OMAASUS_GUEST_EXIT=0`.
+The standalone mock gallery runs the release with `--mock`. The performance
+run always uses the default dynamic simulator. Run timings without other
+guests or builds competing for CPU.

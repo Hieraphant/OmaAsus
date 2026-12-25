@@ -15,6 +15,24 @@ struct TextView {
     const char *data;
     size_t size;
 };
+// Private, in-process ABI. Only a simulation FeedHandle can execute.
+// Inputs are borrowed NUL-terminated UTF-8 strings. Output views expire
+// on return from the callback.
+struct SettingView { const char *key, *value; };
+enum class Operation : int32_t { Apply, Profile, Retry, PowerMode, Panel, GpuMode, Restart };
+struct OperationView {
+    Operation kind;
+    int32_t from, to;
+    const SettingView *items;
+    size_t count;
+    const char *scenario;
+};
+struct ExecutionVisitor {
+    void *context;
+    void (*result)(void *, TextView, int32_t, TextView, bool);
+    void (*setting)(void *, TextView, double, TextView);
+};
+bool simulate_batch(FeedHandle *, const OperationView *, const ExecutionVisitor *, bool *pending);
 struct FieldView {
     TextView key, label, unit, source, text, error;
     double number, peak; // NaN when absent
@@ -33,10 +51,12 @@ struct Visitor {
 };
 struct SnapshotInfo {
     uint64_t revision, nativeSample;
-    int64_t nowMs, apuAgeMs;
-    bool apuStale;
+    int64_t nowMs, apuAgeMs, nativeAgeUs;
+    bool apuStale, routesChanged;
 };
 
+FeedHandle *feed_open_mock();
+bool feed_is_mock(const FeedHandle *);
 FeedHandle *feed_open(bool live, const char *fixture);
 void feed_close(FeedHandle *);
 void feed_demand(FeedHandle *, int main, int quick, int hz);

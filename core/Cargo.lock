@@ -130,9 +130,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fa617nt-execution"
+version = "0.1.0"
+source = "git+https://github.com/Hieraphant/OmaAsus.git?rev=e306368b2eec32427b7fc831a81f850bbae58599#e306368b2eec32427b7fc831a81f850bbae58599"
+dependencies = [
+ "fa617nt-telemetry",
+]
+
+[[package]]
+name = "fa617nt-hardware"
+version = "0.1.0"
+source = "git+https://github.com/Hieraphant/OmaAsus.git?rev=e306368b2eec32427b7fc831a81f850bbae58599#e306368b2eec32427b7fc831a81f850bbae58599"
+dependencies = [
+ "fa617nt-execution",
+ "fa617nt-telemetry",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "fa617nt-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/Hieraphant/OmaAsus.git?rev=11f00e112f3ea421afbaf8998b04170e0ebf564f#11f00e112f3ea421afbaf8998b04170e0ebf564f"
+source = "git+https://github.com/Hieraphant/OmaAsus.git?rev=e306368b2eec32427b7fc831a81f850bbae58599#e306368b2eec32427b7fc831a81f850bbae58599"
 dependencies = [
  "tokio",
  "zbus",
@@ -273,6 +292,8 @@ dependencies = [
 name = "omaasus-qt"
 version = "0.1.0"
 dependencies = [
+ "fa617nt-execution",
+ "fa617nt-hardware",
  "fa617nt-telemetry",
  "tokio",
 ]

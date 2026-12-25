@@ -22,7 +22,7 @@ add_custom_target(telemetry
     COMMAND "${CARGO}" build ${CARGO_ARGS} ${RUST_FLAGS}
     BYPRODUCTS "${RUST_LIB}" VERBATIM)
 
-add_library(harness STATIC desktop/launcher.h desktop/profiles.cpp desktop/execution.cpp desktop/simulateddevice.cpp desktop/session.cpp desktop/plasma.cpp)
+add_library(harness STATIC desktop/launcher.h desktop/historyplot.cpp desktop/profiles.cpp desktop/execution.cpp desktop/simulateddevice.cpp desktop/session.cpp desktop/plasma.cpp)
 add_dependencies(harness telemetry)
 target_include_directories(harness PUBLIC desktop core)
 target_link_libraries(harness PUBLIC Qt6::Quick Qt6::Widgets Qt6::DBus
@@ -46,19 +46,42 @@ if(ENABLE_PLASMA)
     endif()
 endif()
 
-function(add_surface target main)
-    add_executable(${target} ${main})
-    target_link_libraries(${target} PRIVATE harness)
-    qt_add_resources(${target} embedded PREFIX "/" FILES
-        qml/Shell.qml qml/Palette.qml qml/qmldir qml/JadeButton.qml
+# Keep the local qmldir and stable qrc URLs. Compile the JS and QML once
+# for the release and all test surfaces, with no writable cache dependency.
+set(SURFACE_FILES
+        qml/Shell.qml qml/Palette.qml qml/JadeButton.qml
         qml/Choice.qml qml/RangeRow.qml qml/Trend.qml qml/Dashboard.qml qml/History.qml qml/Readings.js
         qml/Card.qml qml/Note.qml qml/Metric.qml qml/Actions.qml qml/ExecutionStatus.qml qml/Pick.qml qml/Input.qml
         qml/Requests.js qml/Processor.qml qml/Power.qml qml/Graphics.qml
         qml/Cooling.qml qml/Curve.qml qml/Asus.qml
-        qml/Setup.qml qml/SavedRows.qml qml/ProfilePanel.qml qml/Settings.qml qml/QuickSettings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
+        qml/Setup.qml qml/SavedRows.qml qml/ProfilePanel.qml qml/Settings.qml qml/QuickSettings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml)
+add_library(surface OBJECT)
+target_link_libraries(surface PRIVATE Qt6::Quick)
+if(TARGET Qt6::qmlcachegen)
+    foreach(file IN LISTS SURFACE_FILES)
+        set(output "${CMAKE_CURRENT_BINARY_DIR}/${file}.cpp")
+        list(APPEND resource_paths "/${file}")
+        add_custom_command(OUTPUT "${output}"
+            COMMAND Qt6::qmlcachegen --only-bytecode --resource-path "/${file}"
+                -o "${output}" "${CMAKE_CURRENT_SOURCE_DIR}/${file}"
+            DEPENDS "${file}" Qt6::qmlcachegen VERBATIM)
+        target_sources(surface PRIVATE "${output}")
+    endforeach()
+    add_custom_command(OUTPUT qmlcache_loader.cpp
+        COMMAND Qt6::qmlcachegen --resource-name cached_surface
+            -o qmlcache_loader.cpp ${resource_paths}
+        DEPENDS CMakeLists.txt Qt6::qmlcachegen VERBATIM)
+    target_sources(surface PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/qmlcache_loader.cpp")
+endif()
+qt_add_resources(surface embedded PREFIX "/" FILES
+        ${SURFACE_FILES} qml/qmldir
         resources/omaasus.svg resources/dashboard.svg resources/processor.svg
         resources/graphics.svg resources/cooling.svg resources/asus.svg
         resources/settings.svg resources/quick.svg resources/expand.svg resources/close.svg)
+
+function(add_surface target main)
+    add_executable(${target} ${main})
+    target_link_libraries(${target} PRIVATE harness surface)
 endfunction()
 add_surface(omaasus-qt desktop/main.cpp)
 if(BUILD_TESTING)
@@ -70,6 +93,11 @@ if(BUILD_TESTING)
     add_executable(profiles-test tests/profiles.cpp)
     target_link_libraries(profiles-test PRIVATE harness Qt6::Test)
     add_test(NAME profiles COMMAND profiles-test)
+    add_surface(mock-test tests/mock.cpp)
+    target_link_libraries(mock-test PRIVATE Qt6::Test)
+    add_test(NAME hardware-mock COMMAND mock-test)
+    set_tests_properties(hardware-mock PROPERTIES TIMEOUT 90
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;DBUS_SESSION_BUS_ADDRESS=disabled:")
     add_surface(harness-test tests/smoke.cpp)
     target_link_libraries(harness-test PRIVATE Qt6::Test)
     # The workload drives the same entry point as the release. The driver

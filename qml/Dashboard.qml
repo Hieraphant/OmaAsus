@@ -9,7 +9,9 @@ ColumnLayout {
     id: root
     required property var session
     required property bool compact
-    readonly property var reading: session.readings
+    property alias detailsOpen: status.expanded
+    property alias sourcesOpen: sensors.sources
+    readonly property var reading: session.overview
     readonly property bool narrow: width < 725
     readonly property int pad: compact ? 9 : 15
     readonly property var aux: {
@@ -87,7 +89,7 @@ ColumnLayout {
                 currentIndex: root.session.profile
                 onActivated: i => root.session.profile = i
             }
-            ExecutionStatus { session: root.session }
+            ExecutionStatus { id: status; session: root.session }
             Note {
                 text: root.session.execution.osResult || "OS power mode  ·  Manual only"
                 visible: root.compact; font.pixelSize: 12
@@ -180,8 +182,9 @@ ColumnLayout {
                 Datum { caption: load.modelData[0]; key: load.modelData[1]; tint: load.modelData[3] }
                 Trend {
                     objectName: "load-" + load.modelData[1]
-                    samples: root.session.traces[load.modelData[1]] ?? []
-                    tint: load.modelData[3]
+                    session: root.session
+                    keys: [load.modelData[1]]
+                    colors: [load.modelData[3]]
                     Layout.fillHeight: true
                     Layout.minimumHeight: 28
                 }
@@ -246,6 +249,7 @@ ColumnLayout {
         }
     }
     Sections {
+        id: sensors
         Layout.fillWidth: true
         page: 0
         compact: root.compact

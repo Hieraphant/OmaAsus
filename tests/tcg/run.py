@@ -66,7 +66,7 @@ class Image:
         if missing:
             raise RuntimeError("Missing libraries " + ", ".join(sorted(missing)))
 
-    def build(self, build, screen, benchmark=None):
+    def build(self, build, screen, benchmark=None, helper=None):
         for directory in ("dev", "proc", "sys", "tmp", "run", "etc/fonts", "var/tmp", "usr/lib64",
                           "usr/share/icons/default"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
@@ -90,9 +90,12 @@ class Image:
         self.copy("test/tcg/geometry.js", HERE / "geometry.js", False)
         for script in ("virtual.py", "launcher.sh", "tray.py"):
             self.copy("test/" + script, HERE.parent / script, False)
-        for name in ("omaasus-qt", "desktop-test"):
-            digest = sha256((build / name).read_bytes()).hexdigest()
-            self.copy("build/" + name, build / name)
+        programs = {"omaasus-qt": build/"omaasus-qt", "desktop-test": build/"desktop-test"}
+        if helper:
+            programs.update({"mock-test": build/"mock-test", "hardware-test": helper.resolve()})
+        for name, binary in programs.items():
+            digest = sha256(binary.read_bytes()).hexdigest()
+            self.copy("build/" + name, binary)
             (self.root / "build" / (name + ".sha256")).write_text(digest)
             print("Host", name, digest, flush=True)
         self.copy("usr/lib64/ld-linux-x86-64.so.2", dynamic=False)
@@ -143,8 +146,9 @@ class Image:
 def check_frames(frames):
     # Require the same process to have displayed main and Quick. KWin
     # decorates the main window, so only Quick has exact geometry here.
-    targets = {"desktop-test": {(12, 12, 360, 410), (460, 12, 360, 410), (908, 12, 360, 410)},
-               "omaasus-qt": {(704, 16, 560, 768)}}
+    targets = {"desktop-test": {(12, 12, 360, 410), (720, 12, 360, 410), (1428, 12, 360, 410),
+                                (1324, 16, 460, 510)},
+               "omaasus-qt": {(1224, 16, 560, 1040)}}
     for name, required in targets.items():
         if not any("main" in seen and required <= seen
                    for (binary, pid), seen in frames.items() if binary == name):
@@ -158,13 +162,18 @@ def run(args, work):
     image = Image(work / "root", [p.resolve() for p in args.stage])
     names = ("Dashboard", "Processor", "Graphics", "Cooling-Custom", "ASUS", "Settings", "Failure", "Retry", "Processor-APU")
     captured = []
-    image.build(args.build.resolve(), args.screen, "gallery" if args.gallery else args.benchmark)
+    plan = "mock-gallery" if args.mock else "gallery" if args.gallery else args.benchmark
+    image.build(args.build.resolve(), args.screen, plan, args.helper_test)
     archive = work / "guest.cpio"
     image.archive(archive)
     if args.prepare_only:
         return 0
+    # Qt 6.8.2's raster path in KWin faults on an emulated AVX2 masked
+    # load during the extra 360x410 placement probes. Keep the capture
+    # and timing model unchanged on the nested QPainter output.
+    cpu = "max" if args.screen or plan else "Nehalem"
     cmd = [image.locate("usr/bin/qemu-system-x86_64"), "-machine", "pc", "-accel", "tcg",
-           "-cpu", "max", "-smp", "3", "-m", "2560", "-nodefaults", "-no-user-config",
+           "-cpu", cpu, "-smp", "3", "-m", "2560", "-nodefaults", "-no-user-config",
            "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio",
            "-no-reboot", "-bios", image.locate("usr/share/seabios/bios-256k.bin"),
            "-L", image.locate("usr/share/qemu/linuxboot_dma.bin").parent,
@@ -237,11 +246,15 @@ if __name__ == "__main__":
     parser.add_argument("--stage", action="append", type=Path, default=[],
                         help="additional extracted Debian package tree, searched before /")
     parser.add_argument("--prepare-only", action="store_true", help="check guest assembly without booting")
+    parser.add_argument("--mock", action="store_true", help="use isolated H009 hardware for --gallery")
+    parser.add_argument("--helper-test", type=Path, help="trusted H009 Rust test binary for the private desktop boot")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gallery", type=Path, help="capture nine release states in the specified directory")
-    mode.add_argument("--benchmark", choices=("sync", "full"), help="instrument the release inside nested KWin")
+    mode.add_argument("--benchmark", choices=("sync", "full", "probe"), help="instrument the release inside nested KWin")
     mode.add_argument("--screen", type=Path, help="capture the release in a separate nested KWin boot")
     args = parser.parse_args()
+    if (args.mock and not args.gallery) or (args.helper_test and (args.gallery or args.screen or args.benchmark)):
+        parser.error("Use --mock only with --gallery, and --helper-test only in desktop boots")
     if os.geteuid() == 0:
         parser.error("Run as a regular user")
     if not args.kernel.is_file():

@@ -6,9 +6,10 @@
 #include <algorithm>
 #include <utility>
 
-Execution::Execution(Profiles *book, bool simulation, const QString &directory)
-    : book(book), simulation(simulation),
-      options(!simulation || directory.isEmpty() ? QString() : directory + "/simulation.ini")
+Execution::Execution(Profiles *book, FeedHandle *simulator, const QString &directory)
+    : book(book), simulation(simulator != nullptr),
+      options(!simulation || directory.isEmpty() ? QString() : directory + "/simulation.ini"),
+      device(simulator)
 {
     if (!simulation)
         return;
@@ -107,20 +108,10 @@ QList<Request> Execution::plan(const QVariantMap &groups) const
                 result.append({group, "animation", values});
             continue;
         }
-        auto take = [&](const QString &key) {
-            if (values.contains(key))
-                result.append({group, key, values.take(key)});
-        };
-        if (group == "power")
-            take("behavior");
-        if (group == "cpu") {
-            take("governor");
-            // Raise a ceiling before raising the floor above the current ceiling.
-            if (values.contains("min") && values.contains("max")
-                && values.value("min").toDouble() > device.read("cpu.core.0.max").toDouble())
-                take("max");
-            take("min");
-        }
+        // The shared executor owns ordering and all fan dependencies.
+        // Display the write-only behavior before the individual limits.
+        if (group == "power" && values.contains("behavior"))
+            result.append({group, "behavior", values.take("behavior")});
         for (const auto &[key, value] : values.asKeyValueRange())
             result.append({group, key, value});
     }
@@ -169,7 +160,7 @@ void Execution::os(int mode)
 {
     const QStringList modes{"Power saver", "Balanced", "Performance"};
     if (simulation && mode >= 0 && mode < modes.size()) {
-        manualOS = device.execute({"os", "mode", modes[mode]}).reason;
+        manualOS = device.execute({{"os", "mode", mode}}, Operation::PowerMode).first().reason;
         emit changed();
     }
 }
@@ -210,18 +201,21 @@ void Execution::finish()
     auto batch = queue.dequeue();
     if (batch.profile == book->active()) {
         const auto current = batch.saved ? plan(book->current()) : QList<Request>{};
+        QList<Request> requests;
         for (const auto &r : std::as_const(batch.requests)) {
             if (batch.saved && std::none_of(current.cbegin(), current.cend(), [&](const auto &v) {
                     return r.group == v.group && r.key == v.key && r.value == v.value;
                 }))
                 continue; // Cleared or superseded while queued.
-            if (r.group == "firmware") {
-                const auto pair = r.value.toList();
-                batch.completed.append({r, device.transition(pair[0].toInt(), pair[1].toInt(), r.key == "restart")});
-            } else {
-                batch.completed.append({r, device.execute(r)});
-            }
+            requests.append(r);
         }
+        // H009 derives authorization from origin. Only explicit edits and
+        // their own Retry may retain the explicit native CPU action.
+        const auto kind = !batch.saved ? Operation::Apply
+            : batch.label == "Retry" ? Operation::Retry : Operation::Profile;
+        const auto outcomes = device.execute(requests, kind);
+        for (int i = 0; i < requests.size(); ++i)
+            batch.completed.append({requests.at(i), outcomes.at(i)});
         last = batch;
         if (!batch.cpuEdits.isEmpty()) {
             QVariantMap accepted;
@@ -294,7 +288,7 @@ QString Execution::summary() const
         return "Last apply · None";
     if (last.completed.isEmpty())
         return last.label + " · no requests";
-    const QStringList names{"verified", "skipped", "failed", "mismatched", "unverified"};
+    const QStringList names{"verified", "skipped", "failed", "mismatched", "unverified", "restart pending"};
     QStringList counts{last.label};
     for (int i = 0; i < names.size(); ++i) {
         int count = 0;
@@ -308,7 +302,7 @@ QString Execution::summary() const
 
 QStringList Execution::details() const
 {
-    const QStringList names{"Verified", "Skipped", "Failed", "Mismatch", "Unverified"};
+    const QStringList names{"Verified", "Skipped", "Failed", "Mismatch", "Unverified", "Restart pending"};
     QStringList lines;
     for (const auto &[r, outcome] : last.completed)
         lines.append(names[outcome.status] + " · " + r.name() + " · " + outcome.reason);
