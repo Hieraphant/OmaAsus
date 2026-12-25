@@ -1,0 +1,51 @@
+Host omaasus-qt ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564
+Host desktop-test 7e97367338c910c13ca2734d9c491fd7d13397c446cc165d26877efaeb020a23
+6.12.117+deb13-amd64
+Offline TCG desktop uid=1000 gid=1000
+Guest verified omaasus-qt ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564
+Guest verified desktop-test 7e97367338c910c13ca2734d9c491fd7d13397c446cc165d26877efaeb020a23
+Passed: KWin wayland-omaasus-test 1800x1080
+KGlobalAccel service: ready
+js: OmaAsusFrame 169 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 169 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 169 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 169 1324 16 460 510 omaasus-qt
+state D 1 1 1100 700 460 510 2
+QHFRAME a708fb291b1d140c897bb00728d6f2be3cb111e21eef82f327dbeb0f15175ea5 0
+Frame complete 0
+state P 1 1 1100 700 460 510 2
+QHFRAME 40089d0510cfd594a2bdd4f0c7b4eac9b875ad7fdbab5347ed1221689dda33cb 1
+Frame complete 1
+state G 1 1 1100 700 460 510 2
+QHFRAME 60d968c0662276c64efb928fc3576a515fd1a73ab92cdde87d4459abcb6848bc 2
+Frame complete 2
+state C 1 1 1100 700 460 510 2
+QHFRAME 00c8fd17cd95f7e2a5d7da33569870296b041b6ab40d8c058830180cd5beb939 3
+Frame complete 3
+state A 1 1 1100 700 460 510 2
+QHFRAME d01c1ac839e2b35aafdc49271ef3b5a847e591afd03558acfec84e48c7c443af 4
+Frame complete 4
+state S 1 1 1100 700 460 510 2
+QHFRAME 5b7b37e9d503254994dbd9a77c488002811cfa56479b5c227ab39c158523afa2 5
+Frame complete 5
+state F 1 1 1100 700 460 510 2
+QHFRAME bc89a364230eaefd0c59a33fc7d82049b9307f0421b9855197ad2873869a87c3 6
+Frame complete 6
+state R 1 1 1100 700 460 510 2
+QHFRAME 58b025af5c639e57639862a98336d19e3a40dc240e6399997857bd615a9596bc 7
+Frame complete 7
+state V 1 1 1100 700 460 510 2
+QHFRAME ea41fb34d37ce5a2245d33489221d0cfccd01ec1fda450db813f276e99022306 8
+Frame complete 8
+source Mock hardware
+state D 1 1 1100 700 460 510 2
+state P 1 1 1100 700 460 510 2
+state G 1 1 1100 700 460 510 2
+state C 1 1 1100 700 460 510 2
+state A 1 1 1100 700 460 510 2
+state S 1 1 1100 700 460 510 2
+state F 1 1 1100 700 460 510 2
+state R 1 1 1100 700 460 510 2
+state V 1 1 1100 700 460 510 2
+Measurement complete
+OMAASUS_GUEST_EXIT=0

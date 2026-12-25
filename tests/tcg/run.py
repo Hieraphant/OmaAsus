@@ -66,7 +66,7 @@ class Image:
         if missing:
             raise RuntimeError("Missing libraries " + ", ".join(sorted(missing)))
 
-    def build(self, build, screen, benchmark=None, helper=None):
+    def build(self, build, screen, benchmark=None, helper=None, baseline=None):
         for directory in ("dev", "proc", "sys", "tmp", "run", "etc/fonts", "var/tmp", "usr/lib64",
                           "usr/share/icons/default"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
@@ -93,6 +93,8 @@ class Image:
         programs = {"omaasus-qt": build/"omaasus-qt", "desktop-test": build/"desktop-test"}
         if helper:
             programs.update({"mock-test": build/"mock-test", "hardware-test": helper.resolve()})
+        if baseline:
+            programs["baseline/omaasus-qt"] = baseline.resolve()
         for name, binary in programs.items():
             digest = sha256(binary.read_bytes()).hexdigest()
             self.copy("build/" + name, binary)
@@ -163,7 +165,9 @@ def run(args, work):
     names = ("Dashboard", "Processor", "Graphics", "Cooling-Custom", "ASUS", "Settings", "Failure", "Retry", "Processor-APU")
     captured = []
     plan = "mock-gallery" if args.mock else "gallery" if args.gallery else args.benchmark
-    image.build(args.build.resolve(), args.screen, plan, args.helper_test)
+    if args.compare_startup:
+        plan = "compare"
+    image.build(args.build.resolve(), args.screen, plan, args.helper_test, args.compare_startup)
     archive = work / "guest.cpio"
     image.archive(archive)
     if args.prepare_only:
@@ -211,6 +215,8 @@ def run(args, work):
                     seen.add(tuple(map(int, frame.groups()[1:5])))
         if qemu.wait() or code is None:
             return 1
+        if code == 0 and args.compare_startup:
+            return 0 if sum("main" in seen for seen in frames.values()) == 12 else 1
         if code == 0 and (args.benchmark or args.gallery):
             pairs = [rects for (name, _), rects in frames.items() if name == "omaasus-qt"]
             if not any("main" in rects and (1324, 16, 460, 510) in rects for rects in pairs):
@@ -249,11 +255,13 @@ if __name__ == "__main__":
     parser.add_argument("--mock", action="store_true", help="use isolated H009 hardware for --gallery")
     parser.add_argument("--helper-test", type=Path, help="trusted H009 Rust test binary for the private desktop boot")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-startup", type=Path, metavar="BASELINE",
+                      help="alternate the current and an earlier trusted release for startup only")
     mode.add_argument("--gallery", type=Path, help="capture nine release states in the specified directory")
     mode.add_argument("--benchmark", choices=("sync", "full", "probe"), help="instrument the release inside nested KWin")
     mode.add_argument("--screen", type=Path, help="capture the release in a separate nested KWin boot")
     args = parser.parse_args()
-    if (args.mock and not args.gallery) or (args.helper_test and (args.gallery or args.screen or args.benchmark)):
+    if (args.mock and not args.gallery) or (args.helper_test and (args.gallery or args.screen or args.benchmark or args.compare_startup)):
         parser.error("Use --mock only with --gallery, and --helper-test only in desktop boots")
     if os.geteuid() == 0:
         parser.error("Run as a regular user")

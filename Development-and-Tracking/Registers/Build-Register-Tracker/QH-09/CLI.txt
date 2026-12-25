@@ -1,0 +1,57 @@
+Physical execution enabled = false
+oma-cli --mock apply governor=powersave epp=balance_performance boost=Off
+Isolated mock hardware
+Applied	CPU · Governor	powersave	Verified 16 online CPUs
+Applied	CPU · EPP	balance_performance	Verified 16 online CPUs
+Applied	CPU · Core boost	Off	Verified 16 online CPUs
+oma-cli --mock apply rx-cap=108 rx-mode=auto igpu-mode=low
+Isolated mock hardware
+Applied	Radeon 680M (0000:78:00.0) · Performance mode	low	Verified /sys/bus/pci/devices/0000:78:00.0/power_dpm_force_performance_level
+Applied	RX 7700S (0000:03:00.0) · Performance mode	auto	Verified /sys/bus/pci/devices/0000:03:00.0/power_dpm_force_performance_level
+Applied	RX 7700S (0000:03:00.0) · Power cap (W)	108	Verified /sys/bus/pci/devices/0000:03:00.0/hwmon/hwmon4/power1_cap
+oma-cli --mock apply fast-limit=43.125 slow-time=5 tctl-temp=88
+Isolated mock hardware
+Applied	RyzenAdj · PPT fast (W)	43.125	Verified apu.fast.limit
+Applied	RyzenAdj · Slow time (s)	5	Verified apu.slow_time
+Applied	RyzenAdj · Core temperature (°C)	88	Verified apu.core.limit
+oma-cli --mock apply cpu-fan=Auto
+Isolated mock hardware
+Applied	Cooling · CPU fan	Auto	Verified fan 1 on Balanced table
+oma-cli --mock profile brightness=Med effect=Breathing speed=Slow
+Isolated mock hardware
+Applied	Keyboard · Brightness	Med	Verified /sys/devices/platform/asus-nb-wmi/leds/asus::kbd_backlight/brightness
+Applied	Keyboard · Effect	Breathing	Verified /sys/devices/platform/asus-nb-wmi/leds/asus::kbd_backlight/kbd_rgb_mode
+Applied	Keyboard · Speed	Slow	Verified /sys/devices/platform/asus-nb-wmi/leds/asus::kbd_backlight/kbd_rgb_mode
+oma-cli --mock panel on
+Isolated mock hardware
+Applied	Panel Overdrive	On	Verified /sys/devices/platform/asus-nb-wmi/panel_od
+oma-cli --mock os-mode balanced
+Isolated mock hardware
+Unverified	OS power mode		Command sent without queryable confirmation
+oma-cli --mock gpu-mode Hybrid Ultimate --confirm
+Isolated mock hardware
+Pending	GPU Mode	Ultimate	Hybrid confirmed. Restart required. Verify Ultimate after restart.
+oma-cli --mock apply rx-cap=500
+Isolated mock hardware
+Skipped	RX 7700S (0000:03:00.0) · Power cap (W)	500	500 W outside 90–120 W
+Rejected, status 1
+oma-cli --mock gpu-mode Hybrid Ultimate
+Invalid FA617NT request
+oma-cli [--mock] COMMAND
+  status                             Show the build interlock
+  apply KEY=VALUE ...                Explicit native edits
+  profile KEY=VALUE ...              Only the supplied saved settings
+  panel on|off                       Panel overdrive
+  gpu-mode FROM TO --confirm         Integrated, Hybrid or Ultimate
+  verify-restart                     Check an earlier MUX request
+  os-mode power-saver|balanced|performance
+KEY is a quoted profile field or one of governor, epp, boost, smt, floor,
+ceiling, igpu-mode, rx-mode, rx-cap, cpu-fan, gpu-fan, brightness, effect,
+speed, ryzen-mode or the RyzenAdj switch name without the leading dashes.
+Use W, A, MHz, seconds and °C. A GPU mode request may interrupt RX workloads.
+--mock uses a disposable virtual device. This build rejects physical requests.
+Rejected, status 2
+oma-cli --mock profile SAG=On
+Isolated mock hardware
+Skipped	SAG	On	Unsupported setting
+Rejected, status 1

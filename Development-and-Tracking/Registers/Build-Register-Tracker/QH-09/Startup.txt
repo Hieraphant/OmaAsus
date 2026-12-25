@@ -1,0 +1,109 @@
+Host omaasus-qt ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564
+Host desktop-test 1ea393fcbc64bdd1f1d87319ffd95953ad2403c9225ceda54be992963d7be60e
+Host baseline/omaasus-qt 6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b
+6.12.117+deb13-amd64
+Offline TCG desktop uid=1000 gid=1000
+Guest verified omaasus-qt ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564
+Guest verified desktop-test 1ea393fcbc64bdd1f1d87319ffd95953ad2403c9225ceda54be992963d7be60e
+Guest verified baseline/omaasus-qt 6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b
+Passed: KWin wayland-omaasus-test 1800x1080
+KGlobalAccel service: ready
+clock ticks 100 plan compare
+js: OmaAsusFrame 173 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 173 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 173 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 1 4830313 us
+startup 1 4920546 us
+comparison 0 baseline 4830313 4920546
+source Simulation
+ready 26115526 1100 700
+js: OmaAsusFrame 183 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 183 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 183 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 2 2562531 us
+startup 2 2623356 us
+comparison 0 current 2562531 2623356
+source Simulation
+ready 29306885 1100 700
+js: OmaAsusFrame 194 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 194 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 194 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 3 2611280 us
+startup 3 2670106 us
+comparison 1 baseline 2611280 2670106
+source Simulation
+ready 32260512 1100 700
+js: OmaAsusFrame 205 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 205 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 205 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 4 2050177 us
+startup 4 2103655 us
+comparison 1 current 2050177 2103655
+source Simulation
+ready 34749614 1100 700
+js: OmaAsusFrame 216 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 216 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 216 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 5 2297838 us
+startup 5 2366242 us
+comparison 2 current 2297838 2366242
+source Simulation
+ready 37433053 1100 700
+js: OmaAsusFrame 227 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 227 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 227 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 6 3714424 us
+startup 6 3781140 us
+comparison 2 baseline 3714424 3781140
+source Simulation
+ready 41501016 1100 700
+js: OmaAsusFrame 238 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 238 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 238 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 7 3671714 us
+startup 7 3737607 us
+comparison 3 baseline 3671714 3737607
+source Simulation
+ready 45734637 1100 700
+js: OmaAsusFrame 248 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 248 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 248 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 8 2527480 us
+startup 8 2594671 us
+comparison 3 current 2527480 2594671
+source Simulation
+ready 48820694 1100 700
+js: OmaAsusFrame 259 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 259 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 259 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 9 2843480 us
+startup 9 2915270 us
+comparison 4 current 2843480 2915270
+source Simulation
+ready 52081366 1100 700
+js: OmaAsusFrame 270 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 270 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 270 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 10 3927856 us
+startup 10 3998939 us
+comparison 4 baseline 3927856 3998939
+source Simulation
+ready 56414708 1100 700
+js: OmaAsusFrame 280 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 280 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 280 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 11 3015673 us
+startup 11 3064143 us
+comparison 5 baseline 3015673 3064143
+source Simulation
+ready 59885246 1100 700
+js: OmaAsusFrame 290 347 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 290 16 173 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 290 16 16 1106 733 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+swapStartup 12 3011310 us
+startup 12 3137633 us
+comparison 5 current 3011310 3137633
+source Simulation
+ready 63326310 1100 700
+Measurement complete
+OMAASUS_GUEST_EXIT=0

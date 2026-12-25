@@ -682,3 +682,307 @@ do not represent the age of the slower APU source or physical panel delay.
   acceleration and native laptop performance remain unverified. The minimal
   guest reports a missing applications menu and a Qt thread-storage warning
   at shutdown. Neither changed the test exit status.
+
+## QH-09 · Shared execution, rendering and visible sample timing · 2026-12-25
+
+[Qt implementation d63f4413a337f3fe76da3a2846e7174b688a7ed6](https://github.com/Hieraphant/OmaAsus/commit/d63f4413a337f3fe76da3a2846e7174b688a7ed6)
+on `Qt-Harness` follows `5f6a597cd9863b6c19f29d3ee8d3a4ff34edda68`.
+
+### Shared source and scope
+
+**H009 integrated with physical execution disabled.** The initial
+[H008 framework](https://github.com/Hieraphant/OmaAsus/commit/093e1ba0cc46ba8ad5f856b45835396831ccea66)
+was used for the first mapping and performance experiments. Repeated
+read-only checks of the upstream history and register located the
+[H009 completion record](https://github.com/Hieraphant/OmaAsus/blob/36e4895f896603bf34bb53018de99b3d63a823c2/Development-and-Tracking/Registers/Build-Register-Tracker/BUILD.md#h009--hardware-backend-and-desktop-verification--2026-12-25)
+at `36e4895f896603bf34bb53018de99b3d63a823c2`.
+The recorded source is its parent. The three library trees match the
+completion commit. All the results below use the H009 integration.
+
+- All three Cargo libraries use [H009](https://github.com/Hieraphant/OmaAsus/commit/e306368b2eec32427b7fc831a81f850bbae58599)
+  at `e306368b2eec32427b7fc831a81f850bbae58599`. The source trees are
+  [telemetry](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/telemetry)
+  `ba14a4ed45fea5f901e9f03d722a85f266827b3e`,
+  [execution](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/execution)
+  `0a39f50eaab8b9dbb15ddd2d24642f551dfd5eb2` and
+  [hardware](https://github.com/Hieraphant/OmaAsus/tree/e306368b2eec32427b7fc831a81f850bbae58599/Development-and-Tracking/Latest-Build/hardware)
+  `0cecbcbddd3d5e366455bc9f196b882a8531dc6d`.
+  All 77 registry entries are unchanged. The Qt build uses the existing
+  C++17, Rust, Qt Quick, Widgets, D-Bus, LayerShellQt and KF6GlobalAccel
+  toolchain. It uses Qt's own qmlcachegen when available.
+- Reviewed [hardware paths](../../../Verified-Hardware-and-Checklist/Hardware-Paths/),
+  the [installed software baseline](../../../Install-Build-Directions/Installed-Software.md)
+  and [interactive checklist v3](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html).
+  The checklist SHA-256 is `714b654bab107c207ba67f4c9bce2ab4d769bd22e77ff6c50fb4ffc25d66647c`.
+  [Coverage](QH-09/Coverage.csv) maps all 100 IDs, titles and descriptions
+  to the implementation, related tests and outstanding boundaries. There
+  are 41 frontend rows, 58 virtual execution rows and one shared backend
+  row. Each row draws on code review and grouped tests. Several rows
+  share a test scenario.
+- The default dynamic simulator uses H009's shared Engine. A second virtual
+  source, [`--mock`](../../../core/src/mock.rs), submits to H009's Mock.
+  This uses the hardware backend's device resolution, request validation,
+  command responses, checkpoints and readback. The Rust adapter mirrors
+  changed virtual files atomically per file into a private mode 0700
+  directory for the shared telemetry feed. A normal exit removes it.
+  Both Main and Quick show the same session. No caller can designate a
+  target directory. External fixtures and live feeds have no executor.
+  A compile-time check requires H009 physical execution to stay disabled.
+- [Qt request mapping](../../../desktop/simulateddevice.cpp) translates
+  independent `profiles-v1.json` fields into [one Rust batch](../../../core/src/execution.rs).
+  The shared engine takes an immutable snapshot with the simulated register
+  overlay. The Qt projection exposes readback only on usable source fields.
+  The old Qt device writers and firmware transition loop were removed.
+  Qt still owns the queue, user-visible scenarios, drafts and status.
+  Saved Retry resolves current values, excludes cleared requests and leaves
+  successful, write-only and firmware actions alone.
+
+### Item 100 and permission boundaries
+
+[Qt bridge tests](QH-09/Release-tests.txt), [upstream tests](QH-09/H009-tests.txt),
+[CLI transcripts](QH-09/CLI.txt) and [private session tests](QH-09/Desktop.txt)
+cover the shared device identities, limits, permissions and recovery.
+Qt sends typed requests with allowlisted settings, never arbitrary command
+lines, hardware paths or permission flags. H009 decides the permission for
+each row. Only an explicit native SMT edit takes its special Processor
+permission. An explicit edit's Retry retains Apply semantics. Saved SMT
+in a profile or its Retry uses the advanced path. A denied permission leaves
+independent authorized work eligible. The desktop mock runs in process.
+The H009 transport was separately exercised with simulated authorization,
+helper and power services on an isolated session bus. The real client
+refused dispatch before opening a system connection.
+
+The shared CLI's status confirmed the build interlock. Eight disposable
+commands covered CPU, RyzenAdj, both GPUs, fan, keyboard, panel, OS mode
+and manual firmware. An out-of-range cap, missing firmware confirmation
+and a SAG request were rejected. No helper or policy was installed.
+
+### Main and Quick
+
+| Guest capture | Execution and verification |
+|---|---|
+| [Dashboard](QH-09/1-Dashboard.png) | Shared activation and status. Quick brightness and manual untracked OS mode stay separate. |
+| [Processor](QH-09/2-Processor.png) · [APU comparison](QH-09/9-Processor-APU.png) | Only explicit CPU edits enter Apply. Per-policy checks, governor before EPP, paired frequencies and independent RyzenAdj settings. Behavior precedes numeric requests. PROCHOT and behavior remain unverified. A held STAPM time produces a mismatch. |
+| [Graphics](QH-09/3-Graphics.png) | Radeon 680M at `0000:78:00.0` and RX 7700S at `0000:03:00.0`. Validate runtime, PPT label, current limits and whole watts independently of the mode. |
+| [Cooling](QH-09/4-Cooling-Custom.png) | Both fan requests precede dependent settings. A failed CPU fan blocks dependent CPU increases, APU increases and higher 680M modes. A failed GPU fan affects raised RX caps, higher RX modes and dGPU skin increases. Lower limits and unrelated controls continue. |
+| [ASUS](QH-09/5-ASUS.png) | Manual Integrated (1,1), Hybrid (0,1) and Ultimate (0,0) only, ordered as disable and MUX. Both crossovers pass through verified Hybrid. The previous mode remains confirmed while a MUX restart is pending. Rejection, changed start or mismatch stops the transition. SAG is read-only. Panel and lighting stay independent. |
+| [Settings](QH-09/6-Settings.png) | Profile persistence, helper simulation and explicit startup, resume and charger scenarios. System tray, remapping, shortcut service and single-instance checks use the private guest desktop. |
+| [Partial failure](QH-09/7-Failure.png) · [Retry](QH-09/8-Retry.png) | Both windows show the same result. A rejected boost, ignored slow PPT and sleeping RX recover without replaying the behavior command. |
+
+The table links to the dynamic simulator. The second [H009 mock run](QH-09/Mock/)
+shows [Dashboard](QH-09/Mock/1-Dashboard.png), [Processor](QH-09/Mock/2-Processor.png),
+[Graphics](QH-09/Mock/3-Graphics.png), [Custom cooling](QH-09/Mock/4-Cooling-Custom.png),
+[ASUS](QH-09/Mock/5-ASUS.png), [Settings](QH-09/Mock/6-Settings.png),
+[failure](QH-09/Mock/7-Failure.png), [Retry](QH-09/Mock/8-Retry.png) and
+[APU comparison](QH-09/Mock/9-Processor-APU.png). The shared mixed-failure
+scenario injects rejection and mismatch in the adapter and masks RX availability.
+[MockHardware](../../../tests/mock.cpp) additionally exercises H009's own
+per-core failure, RyzenAdj rejection, ignored cap, changed limits, rejected
+fan and firmware failure paths with independent readback after recovery.
+
+### Documentation decisions
+
+The hardware document calls keyboard effect 0 “Static”. The checklist
+calls it “Off” for animation. Both refer to mode 0. The UI uses Off and
+keeps brightness independent. The AMD reference specifies per-core
+boost. The checklist also displays global boost. H009 addresses the online
+cores and adds no global write. Numerical Custom EPP is in the checklist,
+while the path notes list presets. The virtual path accepts the checklist
+input. Physical support remains unverified. No document specifies when a
+staged MUX becomes readable. H009 permits the last or staged pair until
+post-restart verification and stops on an unexpected pair.
+
+### Release and verification
+
+- Fresh out-of-tree Release build with Qt 6.8.2, GCC 14.2, CMake 3.31.6,
+  Ninja 1.12.1, Rust 1.101.0 and both Plasma adapters. The verification
+  tools are staged in the sandbox. The installation reference remains
+  Kubuntu 26.04. [Build directions](../../../Install-Build-Directions/Current/BUILD.md)
+  and [guest procedure](../../../tests/tcg/README.md#reproduce-the-qh-09-execution-and-timing-checks).
+- [Application tests](QH-09/Release-tests.txt) · Six CTest targets passed on the build host, with five Rust tests and 45 QtTest passes including setup and cleanup. The host socket preflight skipped launcher. Both private guest launchers ran. Conflicting source options were rejected before collection.
+- [Shared tests](QH-09/H009-tests.txt) · 40 telemetry, 15 execution and 34 hardware tests passed in Release on the host. The one ignored hardware test passed separately on the private guest bus.
+- [Offline KWin tests](QH-09/Desktop.txt) · 8 Desktop and 5 MockHardware checks passed including setup and cleanup. The H009 private helper, both launcher sessions, host geometry validation, KGlobalAccel, simulated tray, profile retention and clean restart passed. The first tray run exposed a withdrawal race. NoReply now requires another lookup and definitive object or name loss while the application is still running. The complete rerun passed.
+- [Capture records](QH-09/Screens.txt) and [evidence checksums](QH-09/SHA256SUMS).
+  Each boot checks the application against the host release digest. All
+  18 PNGs come from two separate guest boots without timing strips.
+  [H009 capture records](QH-09/Mock/Screens.txt) include the mock source flag.
+  The placement exercise also checks a smaller Quick window at three anchors.
+  The release binary digest is identical in the desktop, simulator,
+  hardware mock and timing logs. The galleries and measurement boot use
+  the test plugin. No plugin is needed to run the application.
+  The desktop test driver was rebuilt after capture to size Main before
+  first exposure. Its earlier digest in the capture logs is expected.
+  The release digest did not change. The serial logs are filtered for
+  test cases, checksums, state, counters and observations. Qt emitted a
+  thread-storage shutdown diagnostic after successful guest checks. Both
+  tray Quit operations returned zero and released their D-Bus names.
+
+The functional KWin boot uses the Nehalem virtual CPU model. The initial
+`-cpu max` placement run repeatedly lost KWin during the first 360 × 410
+probe. The guest reported a fault in the compositor's libQt6Gui at an AVX2
+masked load. Switching outputs alone did not resolve it. Masking a single
+feature led to a QtCore invalid instruction. This workaround is confined
+to the functional desktop test. The exact cause within Qt or TCG remains
+unconfirmed. Both capture boots and the entire timing run kept `-cpu max`.
+
+### Performance
+
+The default dynamic simulator supplied the readings. The [serial records](QH-09/Measurements.txt) contain raw process counters,
+per-window label records, external pixel observations and sample timestamps.
+Recompute the tables with
+`python3 tests/tcg/report.py Development-and-Tracking/Registers/Build-Register-Tracker/QH-09/Measurements.txt`.
+
+QEMU TCG, three vCPUs, 2560 MiB RAM, Debian 13 userspace, Linux
+6.12.117+deb13-amd64, KWin Wayland 6.3.6 with QPainter, private D-Bus,
+Qt Quick software renderer and basic render loop. The application is a
+Wayland client. KWin composites to a memory-backed 1800 × 1080 Xvfb display.
+Main content is 1100 × 700 inside a 1106 × 733 frame. Quick is 460 × 510
+at (1324,16). The guest runs as UID 1000 with no capabilities and no network.
+
+Startup spans process creation to first observation of the Main logo and
+client background on the composited desktop. Each launch uses a new process
+in the same boot. The fifth process continues through four 2 Hz Dashboard
+states. After four seconds of settling per state, 60 one-second intervals
+measure user and system ticks. One full vCPU is 100%. Peak CPU is the highest
+interval average. Mean and peak PSS use 60 reads of process smaps_rollup.
+These values exclude KWin, the observing Python process and host QEMU.
+
+Guest executable SHA-256 `ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564`
+
+First frames in ms were 2958.242, 1878.957, 2420.244, 2570.634, 2737.997. Median startup was **2570.634 ms**.
+
+| 2 Hz state | Seconds | Mean CPU | Peak CPU | Mean PSS | Peak PSS |
+|---|---:|---:|---:|---:|---:|
+| Hidden | 60.009 | 3.63% | 14.93% | 59.20 MiB | 59.42 MiB |
+| Main only | 60.003 | 25.40% | 51.00% | 65.05 MiB | 65.36 MiB |
+| Quick only | 60.006 | 31.56% | 67.27% | 66.43 MiB | 66.52 MiB |
+| Both | 60.003 | 47.31% | 100.18% | 71.69 MiB | 71.85 MiB |
+
+The [QH-08 records](QH-08/Measurements.txt) show 45.73% CPU and 75.59 MiB
+PSS for Quick alone. This run averaged 31.56% CPU and 66.43 MiB, about
+31% less CPU and 12% less memory. Main fell from 43.65% to 25.40% CPU,
+both from 63.35% to 47.31%. Mean PSS decreased in all four states.
+Hidden CPU **increased** from 2.45% to 3.63%. Both-window peak CPU
+exceeded a full vCPU over one interval. Counter resolution is 10 ms.
+
+The comparable Qt first-swap median was 2,503.063 ms versus 2,506.237 ms
+in QH-08, effectively unchanged. QH-08 did not record first desktop visibility.
+These are individual virtual runs, subject to host load.
+
+### Paired startup comparison
+
+The [supplementary replay](QH-09/Startup.txt) used the exact QH-08
+baseline from its original register and the same QH-09 executable as
+above. The [comparison procedure](../../../tests/tcg/README.md#compare-startup-with-another-release)
+ran both on one fresh desktop with identical software rendering,
+placement and observer. One warm-up per version was excluded. The next
+five pairs alternated launch order. QH-09 reached the visible frame
+earlier in four pairs. Its median in this replay was 30.6% lower.
+Both builds showed variability. The independently measured five starts
+in the full run remain the primary QH-09 result.
+
+Baseline SHA-256 `6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b`
+
+| Release | Five visible times (ms) | Median visible (ms) | Median swap (ms) |
+|---|---|---:|---:|
+| QH-08 | 2670.106, 3781.140, 3737.607, 3998.939, 3064.143 | 3737.607 | 3671.714 |
+| QH-09 | 2103.655, 2366.242, 2594.671, 2915.270, 3137.633 | 2594.671 | 2527.480 |
+
+Run `python3 tests/tcg/report.py Development-and-Tracking/Registers/Build-Register-Tracker/QH-09/Startup.txt`
+to recompute the comparison.
+
+### Rendering changes
+
+The old hidden Dashboard still evaluated bindings. The new Loader defers
+page construction and unloads hidden Dashboards while retaining scroll,
+details and source expansion. Nonpersistent scene graphs can release resources
+on hide. Routes change only when field IDs change. Dashboard builds a small
+shared JS reading object and the full source view is lazy. Native HistoryPlot
+draws time-stamped arrays from the feed using QPainter. Both surfaces share
+those arrays and retain gaps, peaks and per-source time axes. No chart has
+a sampler or a separate refresh clock.
+
+Quick still cost more CPU than Main when each was the only visible window.
+It retains the manual OS mode, brightness controls and the 97% opacity
+layer for the compact window. The measurement covers the whole process.
+It cannot isolate the cost of any one control or of blending.
+
+### Displayed synchronization
+
+Composited first sightings in ms, median / p95 / maximum. Delivery counts unique native samples by acquisition time.
+
+| Page | Hz | Target | Published | Main | Quick | Paired | Unequal | To Main | To Quick | Display gap |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Dashboard | 1 | 60 | 60 | 60 | 60 | 60 | 0 | 248.7 / 404.6 / 700.2 | 248.7 / 496.2 / 695.7 | 0.0 / 66.0 / 144.5 |
+| Dashboard | 2 | 120 | 120 | 120 | 120 | 120 | 0 | 221.8 / 389.2 / 542.6 | 221.6 / 422.9 / 542.6 | 0.0 / 50.3 / 98.5 |
+| Dashboard | 5 | 300 | 298 | 298 | 298 | 298 | 0 | 193.8 / 306.8 / 463.5 | 205.2 / 322.5 / 463.5 | 0.0 / 68.3 / 151.1 |
+| Processor | 1 | 60 | 60 | 60 | 60 | 60 | 0 | 187.9 / 286.6 / 340.0 | 187.2 / 295.1 / 353.4 | 0.0 / 30.9 / 48.3 |
+| Processor | 2 | 120 | 120 | 120 | 120 | 120 | 0 | 171.6 / 253.9 / 350.7 | 171.6 / 272.1 / 370.5 | 0.0 / 4.3 / 35.8 |
+| Processor | 5 | 300 | 296 | 296 | 296 | 296 | 0 | 176.1 / 309.5 / 589.0 | 176.1 / 310.9 / 589.0 | 0.0 / 36.2 / 80.0 |
+
+External poll intervals in ms, median / p95 / maximum.
+
+- 1 with 12816 polls, 4.514 / 6.064 / 68.639
+- 2 with 12899 polls, 4.532 / 5.705 / 103.320
+- 5 with 12881 polls, 4.582 / 5.880 / 39.964
+- a with 13818 polls, 4.328 / 4.878 / 26.339
+- p with 13766 polls, 4.350 / 4.925 / 53.773
+- z with 12863 polls, 4.543 / 5.840 / 96.683
+
+A test-only Qt plugin puts a 16 × 4 strip in each window buffer during these
+six timing phases. It encodes the native sample ID and a check byte for the
+two bound strings. An independent guest process reads both strips from
+the composited display and rejects partial copies. The corresponding
+string records verify Tctl and CPU load on Dashboard, fast PPT and native
+package power on Processor. Quick scrolls to the APU comparison. Some text
+can sit below the fold. The test observes composited buffer IDs and compares
+the bound strings, without OCR. Acquisition refers to the native Rust
+sample clock. The independently scheduled RyzenAdj reading can be older.
+
+Each interval spans 60 seconds of acquisitions. The observer starts
+0.5 s early and drains for 1 s afterward. Latency ends at first external
+sighting. The display gap is the absolute difference between sightings
+of the same ID. Zero means the two were seen in one poll. Intervals include
+guest scheduling delay, so this cannot resolve physical scanout or sub-poll
+ordering. Target is requested Hz × 60. Published counts unique Qt sample
+IDs acquired in that interval. Missed intermediate observations may reflect
+coalescing, composition or observer scheduling.
+
+The poll tags 1, 2 and 5 are Dashboard at those rates. Tags a, p and z
+are Processor at 1, 2 and 5 Hz. **All 954 published IDs appeared in both
+composited windows. No paired label differed.** For every phase the
+median gap was one shared poll (0 ms). The largest observed gap was
+151.1 ms on Dashboard at 5 Hz. This is evidence of matched data, with
+occasional differences in display time.
+
+The 5 Hz Dashboard delivered 298 of 300 requested samples (4.97/s) and
+Processor delivered 296 of 300 (4.93/s). Dashboard publication IDs skipped
+743 and 791. Processor skipped 1356, 1381, 1393 and 1446. Each gap already
+exists in the Qt sample records. Both the swap and pixel records contain
+every published ID. The preceding acquisition-to-Qt delays were 251 and
+262 ms on Dashboard and 279, 280, 351 and 315 ms on Processor, all longer
+than a 200 ms sampling period. The UI presents the latest shared snapshot
+and waits for both swaps before advancing. Intermediate readings can
+coalesce under load while the Rust feed keeps its own history.
+QH-08 recorded 52 of 75 Dashboard samples over 15 seconds at the Qt swap
+boundary. Its shorter, internal check has a different observation method.
+
+### Outstanding requirements
+
+- The guest did not sustain every 5 Hz publication. The largest display
+  delay from native acquisition was 700.2 ms on Dashboard at 1 Hz.
+  Recheck coalescing and the 1 Hz tail on a native desktop. Hidden CPU
+  increased, Quick alone still costs more CPU than Main, and the working
+  set is still about 72 MiB with both Dashboards visible.
+- The functional guest uses a separate CPU model for the KWin placement
+  issue described above. The cause of the Qt thread-storage diagnostic
+  at shutdown is unresolved.
+- Physical execution remains disabled. No hardware writes, live collection,
+  privilege changes, release promotion or policy or service installation.
+  System authorization, hardware readback, firmware timing and persistence,
+  and performance on an FA617NT remain unverified.
+- Resume, charger, power service and reboot events were simulated. The tests
+  do not exercise real suspend, native shortcut key delivery or a full
+  Plasma shell. These require separate desktop verification.
+- The H009 mock uses fixed counter files. Unchanged CPU counters correctly
+  show unavailable load. The dynamic simulator provides the timing workload.

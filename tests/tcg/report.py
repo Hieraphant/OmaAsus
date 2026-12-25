@@ -84,6 +84,25 @@ def report(path):
     require(len(binary) == 1 and binary == rows("Host", "omaasus-qt"), "Executable mismatch")
     print("Guest executable SHA-256", f"`{binary[0][0]}`\n")
     clock, _, plan = rows("clock", "ticks")[0]
+    if plan == "compare":
+        baseline = rows("Guest", "verified", "baseline/omaasus-qt")
+        require(len(baseline) == 1 and baseline == rows("Host", "baseline/omaasus-qt"), "Baseline mismatch")
+        print("Baseline SHA-256", f"`{baseline[0][0]}`\n")
+        require(len(rows("comparison")) == 12, "Two warm-ups and five pairs required")
+        print("| Release | Five visible times (ms) | Median visible (ms) | Median swap (ms) |")
+        print("|---|---|---:|---:|")
+        for label in ("baseline", "current"):
+            swaps, visible = [], []
+            for i in range(6):
+                launches = rows("comparison", str(i), label)
+                require(len(launches) == 1, "Unpaired launch")
+                if i:  # warm-up is recorded separately
+                    a, b = map(int, launches[0])
+                    swaps.append(a/1000)
+                    visible.append(b/1000)
+            print(f"| {label} | " + ", ".join(f"{v:.3f}" for v in visible)
+                  + f" | {median(visible):.3f} | {median(swaps):.3f} |")
+        return
     if plan == "full":
         startup = [int(us) / 1000 for i, us, unit in rows("startup") if unit == "us"]
         require(len(startup) == 5, "Five launches required")

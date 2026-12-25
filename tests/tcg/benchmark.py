@@ -104,15 +104,21 @@ class Display:
 def run(binary, plan):
     env = dict(os.environ, QT_PLUGIN_PATH="/build", QSG_RENDER_LOOP="basic")
     display = Display()
-    launches = 5 if plan == "full" else 1
+    # The comparison boot uses the identical visible-frame boundary.
+    # Warm each version once, then reverse the order on alternate pairs.
+    order = ["current"] * (5 if plan == "full" else 1)
+    if plan == "compare":
+        pair = ["baseline", "current"]
+        order = pair + (pair + pair[::-1]) * 2 + pair
     print("clock ticks", os.sysconf("SC_CLK_TCK"), "plan", plan, flush=True)
-    for index in range(launches):
+    for index, version in enumerate(order):
+        executable = binary if version == "current" else "/build/baseline/omaasus-qt"
         with tempfile.TemporaryDirectory() as work:
             log = Path(work) / "frames"
             with log.open("wb") as output:
                 display.await_logo(False)
                 start = now()
-                args = [binary, "-plugin", "qhframe"]
+                args = [executable, "-plugin", "qhframe"]
                 if plan == "mock-gallery":
                     args.append("--mock")
                 proc = sp.Popen(args, stdin=sp.PIPE, stdout=output, env=env)
@@ -141,7 +147,9 @@ def run(binary, plan):
                 assert ready[2:] == ["1100","700"]
                 print("swapStartup", index+1, int(ready[1])-start, "us")
                 print("startup", index+1, visible-start, "us", flush=True)
-                if plan in ("gallery", "mock-gallery"):
+                if plan == "compare":
+                    print("comparison", index//2, version, int(ready[1])-start, visible-start, flush=True)
+                elif plan in ("gallery", "mock-gallery"):
                     from screen import png_from_xwd
                     for i, cmd in enumerate("DPGCASFRV"):
                         switch(cmd)
@@ -156,7 +164,7 @@ def run(binary, plan):
                         for offset in range(0, len(encoded), 1024):
                             print("QHPNG", encoded[offset:offset+1024].decode("ascii"))
                         print("Frame complete", i, flush=True)
-                elif index == launches-1:
+                elif index == len(order)-1:
                     if plan == "full":
                         for cmd in "hmqb":
                             switch(cmd)

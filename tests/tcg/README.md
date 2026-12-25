@@ -311,3 +311,25 @@ mock`, `Passed desktop`, `Passed simulated tray` and `OMAASUS_GUEST_EXIT=0`.
 The standalone mock gallery runs the release with `--mock`. The performance
 run always uses the default dynamic simulator. Run timings without other
 guests or builds competing for CPU.
+
+### Compare startup with another release
+
+For a separate, paired comparison, supply a trusted earlier Qt harness
+executable with the same instrumentation interface and its original hash.
+The QH-09 replay used the recorded QH-08 release shown here.
+
+```sh
+baseline=build-08/omaasus-qt
+digest=6836e01d8ac3c9c874c3756aba0f932159f68c44457fafecb967d0d75396d54b
+printf '%s  %s\n' "$digest" "$baseline" | sha256sum -c -
+run_tcg_release --compare-startup "$baseline" >"$work/compare.txt" 2>&1
+python3 -B tests/tcg/report.py "$work/compare.txt"
+```
+
+Both executables keep the same basename and share a single fresh desktop.
+The same test plugin sizes each Main window and records the first swap.
+The independent display observer waits for the logo to disappear between
+launches, then times process creation to first composited visibility.
+Pair zero warms each version once. Five measured pairs reverse launch
+order on alternate rounds. This supplementary comparison is separate
+from the required five starts in the full performance run.

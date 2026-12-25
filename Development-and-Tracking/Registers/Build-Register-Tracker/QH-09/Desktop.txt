@@ -1,0 +1,79 @@
+Host omaasus-qt ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564
+Host desktop-test 1ea393fcbc64bdd1f1d87319ffd95953ad2403c9225ceda54be992963d7be60e
+Host mock-test 04f50fecd659fc6997bad917b1acba3575218cfd2edd745fec69dfae79c7b11b
+Host hardware-test dfdd65a529efacbc7c45849dbf9a8d636be0e13abeda3ae0eaaab796d2d88707
+6.12.117+deb13-amd64
+Offline TCG desktop uid=1000 gid=1000
+Guest verified omaasus-qt ca55fd9491f7a830a7c248c91f1e3a18f63ddd16a0adce5f5e9865c33dd09564
+Guest verified desktop-test 1ea393fcbc64bdd1f1d87319ffd95953ad2403c9225ceda54be992963d7be60e
+Guest verified mock-test 04f50fecd659fc6997bad917b1acba3575218cfd2edd745fec69dfae79c7b11b
+Guest verified hardware-test dfdd65a529efacbc7c45849dbf9a8d636be0e13abeda3ae0eaaab796d2d88707
+running 1 test
+test protocol::tests::private_session_mock_helper ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.39s
+Checking the offscreen launcher on its own bus
+Passed: private session bus
+Starting launcher
+Passed launcher
+Checking Wayland in a fresh session
+Passed: private session bus
+Passed: KWin wayland-omaasus-test 1800x1080
+KGlobalAccel service: ready
+Starting desktop
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), unknown unknown
+PASS   : Desktop::initTestCase()
+js: OmaAsusFrame 205 349 171 1102 737 desktop-test OmaAsus · FA617NT
+js: OmaAsusFrame 205 12 12 360 410 desktop-test
+js: OmaAsusFrame 205 720 12 360 410 desktop-test
+js: OmaAsusFrame 205 1428 12 360 410 desktop-test
+PASS   : Desktop::placement()
+js: OmaAsusFrame 205 1324 16 460 510 desktop-test
+PASS   : Desktop::pages()
+js: OmaAsusFrame 205 1324 16 460 510 desktop-test
+PASS   : Desktop::savedState()
+js: OmaAsusFrame 205 1324 16 460 510 desktop-test
+PASS   : Desktop::execution()
+js: OmaAsusFrame 205 1324 16 460 510 desktop-test
+PASS   : Desktop::dependencyRecovery()
+QINFO  : Desktop::shortcuts() KGlobalAccel delivered toggle-quick
+PASS   : Desktop::shortcuts()
+PASS   : Desktop::cleanupTestCase()
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 34420ms
+Passed: Quick left, center and right layer-shell requests with margins
+Passed desktop
+Starting shared hardware mock
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), unknown unknown
+PASS   : MockHardware::initTestCase()
+js: OmaAsusFrame 221 309 16 1182 1047 mock-test OmaAsus · FA617NT
+js: OmaAsusFrame 221 1324 16 460 510 mock-test
+js: OmaAsusFrame 221 309 16 1102 737 mock-test OmaAsus · FA617NT
+js: OmaAsusFrame 221 309 16 1182 1047 mock-test OmaAsus · FA617NT
+PASS   : MockHardware::processorAndManualActions()
+PASS   : MockHardware::graphicsAndCooling()
+PASS   : MockHardware::manualFirmwareAndAutomation()
+PASS   : MockHardware::cleanupTestCase()
+Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted, 20942ms
+Passed shared hardware mock
+Starting launcher
+js: OmaAsusFrame 234 1224 16 560 1040 omaasus-qt
+js: OmaAsusFrame 234 309 16 1182 1047 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+Passed launcher
+Starting simulated tray
+js: OmaAsusFrame 262 1224 16 560 1040 omaasus-qt
+js: OmaAsusFrame 262 309 16 1182 1047 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+js: OmaAsusFrame 262 1224 16 560 1040 omaasus-qt
+Passed: repeated main and Quick launch requests retained one owner
+Passed: simulated tray registration and activation method replies
+js: OmaAsusFrame 262 1224 16 560 1040 omaasus-qt
+Passed: watcher and host loss, re-registration and retained profile
+Passed: clean tray Quit and name release
+js: OmaAsusFrame 293 309 16 1182 1047 omaasus-qt OmaAsus · FA617NT — OmaAsus Qt
+Passed: simulated tray registration and activation method replies
+js: OmaAsusFrame 293 1224 16 560 1040 omaasus-qt
+Passed: clean tray Quit and name release
+Passed: launch after clean shutdown with fresh simulation
+Passed simulated tray
+QThreadStorage: Thread 0x55ea520084c0 exited after QThreadStorage 7 destroyed
+OMAASUS_GUEST_EXIT=0
+Passed KWin geometry for desktop-test [(12, 12, 360, 410), (720, 12, 360, 410), (1324, 16, 460, 510), (1428, 12, 360, 410)]
+Passed KWin geometry for omaasus-qt [(1224, 16, 560, 1040)]

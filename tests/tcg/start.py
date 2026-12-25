@@ -18,6 +18,8 @@ if set(os.listdir("/sys/class/net")) - {"lo"}:
 print(f"Offline TCG desktop uid={os.getuid()} gid={os.getgid()}", flush=True)
 hardware = Path("/build/hardware-test")
 programs = ["omaasus-qt", "desktop-test"]
+if Path("/build/baseline/omaasus-qt").is_file():
+    programs.append("baseline/omaasus-qt")
 if hardware.is_file():
     programs.extend(["mock-test", "hardware-test"])
 for name in programs:

@@ -1,0 +1,73 @@
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : MockHardware::initTestCase()
+PASS   : MockHardware::processorAndManualActions()
+PASS   : MockHardware::graphicsAndCooling()
+PASS   : MockHardware::manualFirmwareAndAutomation()
+PASS   : MockHardware::cleanupTestCase()
+Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted, 11804ms
+running 5 tests
+test execution::tests::explicit_and_saved_recovery_retain_distinct_authorization_origins ... ok
+test tests::both_pages_and_the_shared_rate_are_independent ... ok
+test tests::invalid_fixture_never_falls_back ... ok
+test tests::firmware_preview_uses_hybrid_and_restart_boundaries ... ok
+test execution::tests::fixture_cannot_execute_but_its_snapshot_can_drive_isolated_engine_tests ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : Desktop::initTestCase()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+QWARN  : Desktop::shortcuts() This plugin does not support propagateSizeHints()
+PASS   : Desktop::shortcuts()
+PASS   : Desktop::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 161ms
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : ProfileTest::initTestCase()
+PASS   : ProfileTest::encodedCommands()
+PASS   : ProfileTest::offlineRetryAndClear()
+PASS   : ProfileTest::partialSaves()
+PASS   : ProfileTest::preserveInactiveSettings()
+PASS   : ProfileTest::fanModesAndUndo()
+PASS   : ProfileTest::exactLimits()
+PASS   : ProfileTest::recovery()
+PASS   : ProfileTest::cleanupTestCase()
+Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 357ms
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : Smoke::initTestCase()
+PASS   : Smoke::scaleAndOpacity()
+PASS   : Smoke::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 227ms
+Blocked: Unix stream socket preflight: [Errno 1] Operation not permitted
+Config: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.2.0), debian 13
+PASS   : Smoke::initTestCase()
+PASS   : Smoke::navigation()
+PASS   : Smoke::sharedState()
+PASS   : Smoke::sharedRoutes()
+PASS   : Smoke::historySurvivesSlowRendering()
+PASS   : Smoke::sharedAcquisition()
+PASS   : Smoke::firmwareAndRefresh()
+PASS   : Smoke::missingStaleAndRecovery()
+PASS   : Smoke::scaleAndOpacity()
+PASS   : Smoke::draftBoundaries()
+PASS   : Smoke::compactGeometry()
+PASS   : Smoke::savedProfiles()
+PASS   : Smoke::simulatedExecution()
+PASS   : Smoke::requestMatrix()
+PASS   : Smoke::writeOnlyAndHeldLimit()
+PASS   : Smoke::coolingDependencies(cpu-side)
+PASS   : Smoke::coolingDependencies(gpu-side)
+PASS   : Smoke::dashboardRemap()
+PASS   : Smoke::firmwareSimulation()
+PASS   : Smoke::automation()
+PASS   : Smoke::sharedEditors()
+PASS   : Smoke::curveGestures()
+PASS   : Smoke::launcherQueue()
+PASS   : Smoke::lifecycleWithoutTray()
+PASS   : Smoke::cleanupTestCase()
+Totals: 25 passed, 0 failed, 0 skipped, 0 blacklisted, 40711ms
+omaasus-qt --mock --fixture ../audit9
+Mock hardware owns a private virtual device tree. Choose a single source.
+status 2
+omaasus-qt --mock --read-only
+Mock hardware owns a private virtual device tree. Choose a single source.
+status 2
