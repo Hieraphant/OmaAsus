@@ -1,6 +1,6 @@
 # FA617NT build register
 
-[H007](#h007--inspection-corrections-and-virtual-verification--2026-12-25) is the current hardware read-only baseline. Earlier objectives record their original requirements and test results.
+[H008](H008/Verification.md) is the current simulation baseline. Live and fixture sessions remain read-only at the device boundary. Earlier entries preserve their original requirements and results.
 
 ## H001 · Application harness · 2026-12-18
 
@@ -416,3 +416,32 @@ Additional views show [RX power and clocks](H005/Quick-RX.png),
 ### Outstanding requirements
 
 Live hardware Apply, verification and selective Retry, startup and reapply actions, restart continuation, permission handling and physical FA617NT testing remain deferred. This run used the test tray watcher and a private Wayland session. Full Plasma behavior remains unverified. If activation is ignored, the one-time native window replacement can reset scroll position or focus. No hardware writes, privilege changes or release promotion occurred.
+
+## H008 · Simulated execution and paired presentation · 2026-12-25
+
+**Complete in simulation.** [Source commit](https://github.com/Hieraphant/OmaAsus/commit/093e1ba0cc46ba8ad5f856b45835396831ccea66) · `093e1ba0cc46ba8ad5f856b45835396831ccea66`
+
+The [execution library](../../Latest-Build/execution) depends only on [shared telemetry](../../Latest-Build/telemetry). It adds no third-party dependencies. Only `omaasus --simulate` enables virtual devices. Its preferences live in a separate simulation directory. All six pages share their session with Quick.
+
+### Implementation coverage
+
+- Dashboard and Settings run saved requests, show individual outcomes and let either window retry only affected settings. Apply at startup and reapply on simulated resume or charger change default off. Manual OS mode stays independent.
+- Processor, RyzenAdj, both GPUs and both fans validate requests against the latest shared readings. A failed fan request holds a dependent increase. Unrelated requests may proceed. A command without readable confirmation stays unverified.
+- ASUS checks all six routes between Integrated, Hybrid and Ultimate. A pending restart keeps the last confirmed mode until simulated restart and readback. SAG remains informational. Temporary keyboard effects and saved lighting overrides are separate.
+- Both window trees draw the same sample before advancing while the acquisition worker continues collecting history. The visible window can proceed if the other surface stops drawing.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| [Checklist](H008/Checklist.md) | 73 previous results retained. Simulated execution covers 26 of the 27 previously partial rows. Item 100 still needs the CLI and physical device access. |
+| [Release verification](H008/Verification.md) and [test results](H008/Tests.txt) | 66 matched inputs on Building-grounds. Testing-Ground passed 15 execution, 40 telemetry and 62 application tests. Both guests used the same byte-verified release executable. |
+| [Desktop captures](H008/Screenshots.md) and [replay](H008/Desktop-replay.md) | All six paired views on KWin Wayland. Verified startup, injected failure, selective Retry from Quick, restart confirmation and tray Quit. |
+| [Process measurements](H008/Performance.md) and [reproduction](H008/Performance-Verification.md) | Four 60-second runs at 2 Hz. Both visible averaged 89.75% of one emulated CPU and 24.82 MiB PSS. Median first visible Main frame was 723.3 ms across five launches. |
+| [Displayed timing](H008/Performance.md#display-timing-with-both-dashboards-visible) | 177 paired sample IDs and zero one-sided IDs inside the measured ranges. Median display gaps between windows were 465.0 ms at 1 Hz, 39.6 ms at 2 Hz and 35.1 ms at 5 Hz. |
+
+![Main and Quick after selective Retry](H008/Recovered.png)
+
+### Outstanding requirements
+
+The software-rendered guest showed only 43 of 99 interior IDs at 5 Hz and a large presentation gap at 1 Hz. Shared IDs do not guarantee simultaneous display. Native performance remains unmeasured. Firmware checkpoints are in memory. Real reboot continuation, system event delivery, CLI and helper integration, authorization and physical verification remain outstanding. No hardware writes, privileged operations or release promotion occurred.

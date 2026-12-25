@@ -1,0 +1,132 @@
+running 15 tests
+test tests::cpu_explicit_fields_only_and_failure_blocks_dependent_epp ... ok
+test tests::changed_table_aborts_staged_fan_activation ... ok
+test tests::cap_rejects_invalid_bounds_sleep_and_wrong_pci_without_cross_device_fallback ... ok
+test tests::failed_cpu_cooling_only_blocks_increases ... ok
+test tests::all_six_firmware_routes_keep_last_confirmed_pair_until_restart ... ok
+test tests::failure_injection_is_one_shot_and_retry_keeps_manual_target ... ok
+test tests::fan_failure_blocks_only_its_own_increases_and_retry_does_not_repeat_success ... ok
+test tests::firmware_mismatch_stops_before_disabling_rx_and_changed_start_requires_confirmation ... ok
+test tests::invalid_curves_do_not_activate_or_block_lower_power ... ok
+test tests::keyboard_animation_packets_are_temporary_and_independent_of_brightness ... ok
+test tests::malformed_fan_stays_a_dependency_until_repaired_or_explicitly_cleared ... ok
+test tests::manual_actions_cannot_be_saved_or_replayed_through_a_profile ... ok
+test tests::profile_retry_revalidates_changed_bounds_and_current_saved_values ... ok
+test tests::ryzen_behavior_first_native_precision_and_stt_readback_mismatch ... ok
+test tests::validate_frequency_pair_on_every_policy_before_changing_one ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 40 tests
+test apu::tests::maps_all_eleven_pairs_independently ... ok
+test apu::tests::independent_pmf_reader_requires_the_bound_device_and_exact_field ... ok
+test apu::tests::verifies_metadata_and_decodes_only_named_f32_offsets ... ok
+test asus::tests::duplicate_or_swapped_tachometers_are_not_guessed ... ok
+test apu::tests::pm_table_version_is_exact_binary_data ... ok
+test asus::tests::fan_identity_and_zero_are_independent_of_curve_mode ... ok
+test asus::tests::keyboard_brightness_uses_the_reported_maximum ... ok
+test asus::tests::missing_and_ambiguous_sag_are_never_guessed ... ok
+test asus::tests::transitions_verify_hybrid_and_require_restart_only_for_mux_changes ... ok
+test asus::tests::platform_bits_and_keyboard_values_fail_independently ... ok
+test asus::tests::gpu_mode_reads_the_pair_each_poll_independently_of_sag ... ok
+test cpu::tests::configured_limits_and_hardware_bounds_are_independent ... ok
+test cpu::tests::deltas_exclude_guest_and_iowait_and_survive_energy_wrap ... ok
+test cpu::tests::temperatures_are_labeled_and_sparse_clocks_survive_missing_load ... ok
+test gpu::tests::labels_select_thermal_channels_and_tables_never_fill_missing_clocks ... ok
+test gpu::tests::cap_bounds_track_each_snapshot_and_cannot_be_reconstructed ... ok
+test scan::tests::class_alias_respects_gpu_runtime_status_before_opening_name ... ok
+test gpu::tests::pci_identity_survives_sleep_and_keeps_zero_distinct_from_missing ... ok
+test tests::age_failures_and_observed_peaks_do_not_fabricate_readings ... ok
+test gpu::tests::unidentified_power_preserves_direct_cap_reads_but_disables_draw_and_range ... ok
+test tests::failed_reads_are_shared_and_can_recover_on_the_next_scan ... ok
+test tests::late_frames_do_not_duplicate_or_rewind_history ... ok
+test tests::only_active_consumers_shorten_background_periods ... ok
+test tests::concurrent_consumers_share_the_same_result_even_on_failure ... ok
+test tests::report_age_survives_a_partial_sample_and_is_not_reset_by_pmf ... ok
+test tests::missing_input_is_stale_but_loss_of_the_labeled_provider_is_offline ... ok
+test tests::suspension_invalidates_only_the_affected_device_until_a_fresh_detail_sample ... ok
+test tests::first_absence_one_miss_persistent_loss_and_recovery_are_distinct ... ok
+test tests::invalid_values_never_become_samples ... ok
+test worker::tests::obsolete_delivery_cannot_release_a_newer_job ... ok
+test worker::tests::package_prefers_actual_energy_delta_and_keeps_rx_and_ppt_fast_separate ... ok
+test worker::tests::platform_projection_is_identical_in_both_windows_and_private_to_asus ... ok
+test worker::tests::missing_firmware_recovers_on_next_platform_poll_while_apu_is_busy ... ok
+test worker::tests::dashboards_project_the_same_samples_without_advancing_either_clock ... ok
+test worker::tests::public_subscribers_share_snapshots_and_shutdown_with_the_feed ... ok
+test worker::tests::recheck_from_two_settings_views_only_reschedules_inventory_and_bus ... ok
+test worker::tests::demand_combines_surfaces_without_forcing_extra_polls ... ok
+test worker::tests::one_scan_per_interval_even_with_both_windows_and_all_detail_groups ... ok
+test worker::tests::platform_refresh_coalesces_and_survives_a_busy_lane ... ok
+test worker::tests::collection_continues_without_ui_messages_or_a_snapshot_consumer ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+
+running 62 tests
+test asus::tests::only_a_confirmed_idle_pair_can_start_a_preview ... ok
+test asus::tests::unknown_effect_or_speed_never_creates_a_packet ... ok
+test asus::tests::save_includes_only_explicit_edits_and_obeys_current_maximum ... ok
+test cooling::editor::tests::same_transform_picks_nearest_even_after_compression_and_handles_pointer_delta ... ok
+test asus::tests::restart_precedes_final_disable_and_hybrid_is_verified ... ok
+test cooling::editor::tests::translated_drag_commits_only_once_on_release_and_cancels_on_focus_loss ... ok
+test cooling::tests::no_hidden_floor_or_fabricated_mode ... ok
+test cooling::tests::saved_state_and_pwm_preview_always_agree ... ok
+test cooling::tests::rpm_is_scaled_per_fan_and_failures_cannot_be_mistaken_for_zero ... ok
+test dashboard::plot::tests::range_and_time_axes_do_not_depend_on_a_window_or_a_poll_rate ... ok
+test dashboard::tests::gauges_use_each_fans_own_peak_and_preserve_zero ... ok
+test dashboard::tests::sleep_is_local_to_the_adapter_and_never_inferred_from_sag_or_a_failed_sensor ... ok
+test graphics::tests::both_endpoints_required_and_whole_watts_checked_without_rounding ... ok
+test graphics::tests::cap_only_cannot_change_mode_and_invalid_cap_cannot_block_mode ... ok
+test cooling::tests::extremes_push_all_neighbors_in_both_directions ... ok
+test graphics::tests::runtime_and_details_use_their_own_timestamps ... ok
+test graphics::tests::unverified_raw_limits_cannot_enable_cap_edits_or_prevent_mode_saving ... ok
+test model::config::tests::only_saved_values_and_preferences_round_trip ... ok
+test model::config::tests::unsupported_duplicate_and_truncated_records_fail_as_a_whole ... ok
+test model::config::tests::xdg_paths_must_be_absolute ... ok
+test presentation::tests::an_unresponsive_window_waits_again_after_its_first_paint ... ok
+test presentation::tests::waits_for_the_pinned_pair_in_either_order_and_skips_hidden_windows ... ok
+test model::config::tests::invalid_cpu_merges_leave_the_saved_profile_and_draft_intact ... ok
+test model::config::tests::private_file_and_invalid_input_remain_protected ... ok
+test processor::tests::check_live_frequency_limits_only_for_frequency_edits ... ok
+test processor::tests::exact_requests_reserve_the_unset_sentinel ... ok
+test processor::tests::limits_follow_driver_and_never_round_outward ... ok
+test processor::tests::power_fields_are_distinct_and_do_not_overlap_cpu ... ok
+test readings::tests::errors_keep_their_age_but_sleeping_and_stopped_are_separate ... ok
+test readings::tests::unavailable_firmware_is_distinct_from_off_or_an_ordinary_failed_sensor ... ok
+test model::config::tests::failed_profile_save_rolls_back_and_recovers_after_file_repair ... ok
+test tests::compositor_activation_cancels_remap_and_ignored_activation_recovers_once ... ok
+test tests::first_fan_edit_has_a_clearable_previous_state_and_no_hidden_draft ... ok
+test tests::focusing_main_preserves_its_page_and_only_expand_transfers_quick_selection ... ok
+test tests::gpu_preview_cancels_without_a_verified_start_pair ... ok
+test tests::losing_the_tray_restores_access_and_last_close_keeps_a_window ... ok
+test tests::merging_and_resetting_local_edits_stays_with_the_requested_device ... ok
+test model::config::tests::later_brightness_save_cannot_reinstate_a_cleared_effect ... ok
+test tests::one_sampling_rate_and_two_independent_routes ... ok
+test tests::outgoing_quick_keeps_its_title_until_iced_finishes_closing_it ... ok
+test tests::profile_management_never_activates_an_inspected_copy_or_crosses_drafts ... ok
+test tests::quick_limits_respect_screen_and_shared_settings ... ok
+test tests::recording_is_owned_by_the_initiating_window ... ok
+test tests::shortcut_start_opens_only_quick ... ok
+test dashboard::tests::quick_dispatches_one_manual_command_and_respects_unavailable_maxima ... ok
+test presentation::tests::layout_and_clicks_do_not_acknowledge_a_sample_but_drawing_does ... ok
+test tests::simulated_actions::live_and_fixture_reject_every_execution_entry_point ... ok
+test tests::both_surfaces_build_readings_from_a_single_simulated_feed ... ok
+test tests::simulated_actions::firmware_preview_restart_and_temporary_animation_are_shared ... ok
+test tests::simulated_actions::auto_runs_once_then_only_for_enabled_events_and_saved_fields ... ok
+test processor::interactions::first_frequency_drag_continues_even_across_the_live_value ... ok
+test tests::six_pages_render_in_order_in_both_windows ... ok
+test tests::tray_only_session_retains_shared_state_and_can_expand_into_a_new_main ... ok
+test tests::trayless_activation_restores_the_parked_window_and_ignores_its_old_events ... ok
+test tray::tests::buttons_and_menu_use_the_app_message_channel ... ok
+test processor::interactions::typing_survives_column_changes_in_both_directions ... ok
+test model::config::tests::partial_lighting_save_preserves_unknown_rgb_and_profile_scope ... ok
+test tests::simulated_actions::mode_only_never_sends_a_cap_even_if_the_bounds_change ... ok
+test tests::simulated_actions::verified_cpu_save_and_power_draft_are_independent ... ok
+test tests::simulated_actions::selective_retry_after_fan_failure_rechecks_the_saved_request ... ok
+test model::config::tests::case_collisions_do_not_break_creation_duplication_or_future_saves ... ok
+test tests::simulated_actions::isolated_simulation_configuration_survives_reopen_and_rolls_back_failure ... ok
+
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+Usage: omaasus [toggle | --simulate | --fixture DIR]
