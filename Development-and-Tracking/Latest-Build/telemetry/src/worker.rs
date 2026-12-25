@@ -49,6 +49,7 @@ struct Delivery {
 struct Refresh {
     platform: AtomicBool,
     graphics: AtomicBool,
+    inventory: AtomicBool,
 }
 
 /// The caller owns the demand sender and reads only the most recent snapshot.
@@ -103,6 +104,11 @@ impl Feed {
     /// Refresh driver details alongside the next live readings for both GPUs.
     pub fn refresh_graphics(&self) {
         self.refresh.graphics.store(true, Ordering::Relaxed);
+    }
+
+    /// Refresh file presence and bus name ownership once, without starting any service.
+    pub fn refresh_inventory(&self) {
+        self.refresh.inventory.store(true, Ordering::Relaxed);
     }
 
     pub fn update(&self, demand: Demand) {
@@ -191,6 +197,10 @@ impl Engine {
         }
         if refresh.graphics.swap(false, Ordering::Relaxed) {
             self.last.remove(&Group::Graphics);
+        }
+        if refresh.inventory.swap(false, Ordering::Relaxed) {
+            self.last.remove(&Group::Inventory);
+            self.last.remove(&Group::Services);
         }
         self.plan(at, demand)
     }

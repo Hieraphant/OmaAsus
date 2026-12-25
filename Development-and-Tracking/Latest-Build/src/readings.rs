@@ -30,7 +30,7 @@ fn device_label(key: &str, value: f64) -> Option<&'static str> {
     })
 }
 
-fn display(key: &str, reading: &Reading<'_>) -> (String, Color) {
+pub(crate) fn display(key: &str, reading: &Reading<'_>) -> (String, Color) {
     let field = reading.field;
     if reading.stale && field.value.is_ok() {
         return ("Stale".into(), AMBER);
@@ -352,7 +352,7 @@ pub fn content(
         .unwrap_or_else(|| "Checking".into());
     top = top.push(
         row![
-            text(format!("App profile · {}", session.profile.label()))
+            text(format!("App profile · {}", session.profiles.current().name))
                 .size(12)
                 .color(MINT),
             space::horizontal(),

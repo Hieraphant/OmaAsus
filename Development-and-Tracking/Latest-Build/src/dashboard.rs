@@ -1,7 +1,8 @@
 //! Both dashboards render the same acquisition snapshot. Only the layout changes.
-mod plot;
+pub(crate) mod plot;
 use crate::{
-    Message, Profile, Session, Surface,
+    Message, Session, Surface,
+    model::Profiles,
     telemetry::{CPU_FAN, Demand, GPU_FAN, Reading, Store, Value},
     ui::{AMBER, LINE, MINT, MUTED, PANEL, WHITE, action, box_style, caption},
 };
@@ -51,7 +52,7 @@ fn separator(height: u32) -> Tile {
         .into()
 }
 
-// No messages are attached to profile or device controls until a writer
+// No messages are attached to hardware controls until a writer
 // and its verification path exist. Selection shows session or readback only.
 fn choices<'a>(labels: impl IntoIterator<Item = &'a str>, selected: Option<usize>) -> Tile {
     let mut row = Row::new().spacing(5);
@@ -193,7 +194,7 @@ impl Dashboard<'_> {
         .into()
     }
 
-    fn profile(&self, active: Profile) -> Tile {
+    fn profile(&self, active: &Profiles) -> Tile {
         let helper = match self.reading("system.helper") {
             None => "Checking",
             Some(r) if r.stale => "Stale",
@@ -205,17 +206,27 @@ impl Dashboard<'_> {
         let helper_ink = if helper == "Running" { MINT } else { MUTED };
         column![
             row![
-                tag("App profile"),
+                tag("Local profile"),
                 space::horizontal(),
                 text(format!("Helper · {helper}"))
                     .size(12)
                     .color(helper_ink)
             ]
             .align_y(Center),
-            choices(
-                Profile::ALL.map(Profile::label),
-                Profile::ALL.iter().position(|p| *p == active)
-            ),
+            iced::widget::Row::new()
+                .spacing(4)
+                .extend(
+                    active
+                        .list
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| crate::panel::btn(
+                            &p.name,
+                            i == active.active,
+                            Some(Message::SelectProfile(p.name.clone()))
+                        ))
+                )
+                .wrap(),
             row![
                 text("No profile applied yet").size(12).color(MUTED),
                 space::horizontal(),
@@ -309,7 +320,7 @@ impl Dashboard<'_> {
         .into()
     }
 
-    fn top(&self, profile: Profile) -> Tile {
+    fn top(&self, profile: &Profiles) -> Tile {
         if self.quick {
             return column![
                 panel(self.profile(profile), true),
@@ -584,7 +595,7 @@ pub(super) fn content(
     };
     column![
         header,
-        dash.top(session.profile),
+        dash.top(&session.profiles),
         dash.pairs(),
         dash.trends(),
         bottom

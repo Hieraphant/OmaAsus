@@ -5,11 +5,30 @@ use ksni::{
     menu::{RadioGroup, RadioItem, StandardItem},
 };
 
-use super::{Message, Profile};
+use super::{Message, model::Profiles};
+use std::sync::OnceLock;
+use tokio::sync::watch;
+
+type Menu = (Vec<String>, usize);
+fn state() -> &'static watch::Sender<Menu> {
+    static STATE: OnceLock<watch::Sender<Menu>> = OnceLock::new();
+    STATE.get_or_init(|| watch::channel(Profiles::default().menu()).0)
+}
+pub fn sync(profiles: &Profiles) {
+    let next = profiles.menu();
+    state().send_if_modified(|menu| {
+        if *menu != next {
+            *menu = next;
+            true
+        } else {
+            false
+        }
+    });
+}
 
 struct Item {
     tx: mpsc::UnboundedSender<Message>,
-    selected: Profile,
+    profiles: Menu,
 }
 
 impl Item {
@@ -77,27 +96,25 @@ impl Tray for Item {
             Self::action("Toggle Quick", Message::ToggleQuick),
             MenuItem::Separator,
             StandardItem {
-                label: "App profiles · Simulated".into(),
+                label: "App profiles · Local only".into(),
                 enabled: false,
                 ..Default::default()
             }
             .into(),
             RadioGroup {
-                selected: Profile::ALL
-                    .iter()
-                    .position(|p| *p == self.selected)
-                    .unwrap(),
-                options: Profile::ALL
+                selected: self.profiles.1,
+                options: self
+                    .profiles
+                    .0
                     .iter()
                     .map(|p| RadioItem {
-                        label: p.label().into(),
+                        label: p.clone(),
                         ..Default::default()
                     })
                     .collect(),
                 select: Box::new(|item: &mut Self, index| {
-                    if let Some(&profile) = Profile::ALL.get(index) {
-                        item.selected = profile;
-                        item.send(Message::SelectProfile(profile));
+                    if let Some(p) = item.profiles.0.get(index) {
+                        item.send(Message::SelectProfile(p.clone()));
                     }
                 }),
             }
@@ -111,21 +128,25 @@ impl Tray for Item {
 pub fn events() -> impl Stream<Item = Message> {
     iced::stream::channel(8, async move |mut output| {
         let (tx, mut events) = mpsc::unbounded();
+        let mut changes = state().subscribe();
         let item = Item {
             tx,
-            selected: Profile::default(),
+            profiles: changes.borrow_and_update().clone(),
         };
         // A missing watcher reports offline during spawn. Queue initial readiness
         // first, and forward nothing until registration itself succeeds.
         item.send(Message::TrayAvailable(true));
         match item.assume_sni_available(true).spawn().await {
-            Ok(_handle) => {
-                while let Some(event) = events.next().await {
-                    if output.send(event).await.is_err() {
-                        return;
-                    }
+            Ok(handle) => loop {
+                tokio::select! {
+                  event=events.next()=>{let Some(event)=event else{break};if output.send(event).await.is_err(){return;}},
+                  changed=changes.changed()=>{
+                      if changed.is_err(){break}
+                      let profiles=changes.borrow_and_update().clone();
+                      if handle.update(move|tray|tray.profiles=profiles).await.is_none(){break}
+                  }
                 }
-            }
+            },
             Err(error) => eprintln!("Tray unavailable: {error}"),
         }
         let _ = output.send(Message::TrayAvailable(false)).await;
@@ -141,7 +162,7 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded();
         let mut item = Item {
             tx,
-            selected: Profile::default(),
+            profiles: Profiles::default().menu(),
         };
         item.activate(0, 0);
         item.secondary_activate(0, 0);
@@ -158,7 +179,7 @@ mod tests {
         }
         assert_eq!(
             rx.try_recv(),
-            Ok(Message::SelectProfile(Profile::Performance))
+            Ok(Message::SelectProfile("Performance".into()))
         );
         assert_eq!(rx.try_recv(), Ok(Message::Quit));
     }

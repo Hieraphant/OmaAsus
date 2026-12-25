@@ -1,14 +1,20 @@
 mod activation;
+mod asus;
+mod cooling;
 mod dashboard;
+mod graphics;
 mod model;
+mod panel;
+mod processor;
 mod readings;
+mod settings;
 use fa617nt_telemetry as telemetry;
 mod tray;
 mod ui;
 
 use activation::Launch;
 use iced::{Element, Size, Subscription, Task, window};
-use model::{Page, Profile, Session};
+use model::{Manage, Page, Preference, Session};
 use telemetry::{Demand, Mode};
 
 fn main() -> iced::Result {
@@ -44,6 +50,9 @@ fn main() -> iced::Result {
                 ..App::default()
             };
             app.session.telemetry = telemetry::Feed::new(mode.clone());
+            if mode == Mode::Live {
+                app.session.restore();
+            }
             app
         },
         App::update,
@@ -52,6 +61,10 @@ fn main() -> iced::Result {
     .title(App::title)
     .subscription(App::subscription)
     .theme(|_: &App, _| iced::Theme::Dark)
+    .style(|_, _| iced::theme::Style {
+        background_color: iced::Color::TRANSPARENT,
+        text_color: ui::WHITE,
+    })
     .run()
 }
 
@@ -62,6 +75,18 @@ enum Surface {
 }
 
 impl Surface {
+    fn scroll_id(self) -> &'static str {
+        match self {
+            Self::Main => "main-page",
+            Self::Quick => "quick-page",
+        }
+    }
+    fn top(self) -> Task<Message> {
+        iced::widget::operation::snap_to(
+            self.scroll_id(),
+            iced::widget::operation::RelativeOffset::START,
+        )
+    }
     fn settings(self) -> window::Settings {
         let (size, minimum, maximum) = match self {
             Self::Main => ((1100., 700.), (760., 420.), None),
@@ -93,7 +118,25 @@ enum Message {
     Close(window::Id),
     Closed(window::Id),
     TrayAvailable(bool),
-    SelectProfile(Profile),
+    SelectProfile(String),
+    Fold(Surface, &'static str),
+    PreviewGpu(Option<(telemetry::GpuMode, telemetry::GpuMode)>),
+    Recheck,
+    Edit(String, String),
+    SaveOne(String, String),
+    SaveKeyboard(Vec<(String, String)>),
+    SaveGroup(&'static str),
+    LoadGroup(&'static str),
+    ClearGroup(&'static str),
+    Manage(Manage),
+    Adjust(Preference),
+    Arrange,
+    Placed(window::Id, Option<Size>, Size),
+    Key(iced::keyboard::Event),
+    Record,
+    AcceptKey,
+    CancelKey,
+    ClearKey,
     Quit,
 }
 
@@ -102,6 +145,7 @@ struct Window {
     id: Option<window::Id>,
     page: Page,
     sources: bool,
+    folds: std::collections::BTreeSet<&'static str>,
 }
 
 #[derive(Default)]
@@ -137,6 +181,7 @@ impl App {
             window::close_requests().map(Message::Close),
             window::close_events().map(Message::Closed),
             Subscription::run(tray::events),
+            iced::keyboard::listen().map(Message::Key),
         ])
     }
 
@@ -148,9 +193,22 @@ impl App {
         if let Some(id) = target.id {
             return window::minimize(id, false).chain(window::gain_focus(id));
         }
-        let (id, open) = window::open(surface.settings());
+        let mut options = surface.settings();
+        if surface == Surface::Quick {
+            let q = &self.session.quick;
+            options.transparent = true;
+            options.size.width = f32::from(q.width);
+            let max = q.maximum(None);
+            options.max_size = Some(max);
+            options.size.height = options.size.height.min(max.height);
+        }
+        let (id, open) = window::open(options);
         target.id = Some(id);
-        open.discard()
+        if surface == Surface::Quick {
+            open.map(|_| Message::Arrange)
+        } else {
+            open.discard()
+        }
     }
 
     fn close(&mut self, id: window::Id) -> Task<Message> {
@@ -163,6 +221,7 @@ impl App {
         if last && self.tray_online != Some(true) {
             return window::minimize(id, true);
         }
+        self.session.recording = None;
         if quick {
             self.closing_quick = self.quick.id.take();
         } else {
@@ -182,6 +241,7 @@ impl App {
         match message {
             Start => {
                 self.started = true;
+                tray::sync(&self.session.profiles);
                 let open = self.show(match self.launch {
                     Launch::Main => Surface::Main,
                     Launch::Quick => Surface::Quick,
@@ -194,14 +254,131 @@ impl App {
                     .unwrap_or_else(Task::none);
                 return Task::batch([open, acquisition]);
             }
-            Redraw => {}
+            Redraw => {
+                if let Some((from, _)) = self.session.gpu_preview {
+                    if self
+                        .session
+                        .telemetry
+                        .snapshot()
+                        .gpu_mode(std::time::Instant::now(), self.demand())
+                        != Some(from)
+                    {
+                        self.session.gpu_preview = None;
+                        self.session.notice =
+                            "GPU mode preview cancelled. Check the current firmware readings."
+                                .into();
+                    }
+                }
+            }
+            Fold(surface, key) => {
+                let folds = if surface == Surface::Quick {
+                    &mut self.quick.folds
+                } else {
+                    &mut self.main.folds
+                };
+                if !folds.remove(key) {
+                    folds.insert(key);
+                }
+            }
+            PreviewGpu(pair) => {
+                self.session.gpu_preview = pair;
+                self.session.notice.clear();
+            }
+            Recheck => self.session.telemetry.refresh_inventory(),
+            Edit(key, value) => self.session.edit(key, value),
+            SaveGroup(group) => self.session.save_group(group),
+            SaveOne(key, value) => self.session.save_one(key, value),
+            SaveKeyboard(entries) => self.session.save_keyboard(entries),
+            LoadGroup(group) => self.session.reset_group(group, true),
+            ClearGroup(group) => self.session.reset_group(group, false),
+            Manage(op) => {
+                if !matches!(op, model::Manage::Name(_)) {
+                    self.main.folds.remove("Confirm delete");
+                    self.quick.folds.remove("Confirm delete");
+                }
+                let save = !matches!(op, model::Manage::Inspect(_) | model::Manage::Name(_));
+                self.session.notice = self.session.profiles.manage(op).into();
+                if save {
+                    tray::sync(&self.session.profiles);
+                    self.session.persist();
+                }
+            }
+            Adjust(setting) => {
+                self.session.quick.adjust(setting);
+                self.session.persist();
+                if !matches!(setting, Preference::Opacity(_)) {
+                    return self.handle(Arrange);
+                }
+            }
+            Arrange => {
+                if let Some(id) = self.quick.id {
+                    return window::monitor_size(id).then(move |screen| {
+                        window::size(id).map(move |size| Placed(id, screen, size))
+                    });
+                }
+            }
+            Placed(id, screen, size) if self.quick.id == Some(id) => {
+                let q = &self.session.quick;
+                let max = q.maximum(screen);
+                let size = Size::new(f32::from(q.width), size.height.min(max.height));
+                let resize = window::set_max_size(id, Some(max)).chain(window::resize(id, size));
+                return match screen {
+                    Some(screen) => resize.chain(window::move_to(id, q.position(screen, size))),
+                    None => resize,
+                };
+            }
+            Placed(..) => {}
+            Record => self.session.recording = Some(String::new()),
+            CancelKey => self.session.recording = None,
+            ClearKey => {
+                self.session.quick.shortcut.clear();
+                self.session.recording = None;
+                self.session.persist();
+            }
+            AcceptKey => {
+                if let Some(combo) = self.session.recording.take().filter(|s| !s.is_empty()) {
+                    self.session.quick.shortcut = combo;
+                    self.session.persist();
+                }
+            }
+            Key(event) => {
+                if let Some(combo) = settings::chord(event) {
+                    if self.session.recording.is_some() {
+                        self.session.recording = if combo == "Escape" { None } else { Some(combo) };
+                    } else if self.session.quick.shortcut == combo {
+                        return self.handle(ToggleQuick);
+                    }
+                }
+            }
             RefreshAsus => self.session.telemetry.refresh_platform(),
             RefreshGraphics => self.session.telemetry.refresh_graphics(),
-            Rate(hz) => self.session.hz = hz.clamp(1, 5),
-            Sources(Surface::Quick) => self.quick.sources = !self.quick.sources,
-            Sources(Surface::Main) => self.main.sources = !self.main.sources,
-            Navigate(Surface::Main, page) => self.main.page = page,
-            Navigate(Surface::Quick, page) => self.quick.page = page,
+            Rate(hz) => {
+                self.session.hz = hz.clamp(1, 5);
+                self.session.persist();
+            }
+            Sources(surface) => {
+                let window = if surface == Surface::Quick {
+                    &mut self.quick
+                } else {
+                    &mut self.main
+                };
+                window.sources = !window.sources;
+                self.session.recording = None;
+                return surface.top();
+            }
+            Navigate(surface, page) => {
+                let target = if surface == Surface::Quick {
+                    &mut self.quick
+                } else {
+                    &mut self.main
+                };
+                target.folds.remove("Confirm delete");
+                target.page = page;
+                target.sources = false;
+                self.session.recording = None;
+                self.session.notice.clear();
+                return surface.top();
+            }
             ToggleQuick => {
                 return match self.quick.id {
                     Some(id) => self.close(id),
@@ -212,6 +389,8 @@ impl App {
             ExpandQuick => {
                 if let Some(id) = self.quick.id {
                     self.main.page = self.quick.page;
+                    self.main.sources = self.quick.sources;
+                    self.main.folds = self.quick.folds.clone();
                     let show = self.show(Surface::Main);
                     return Task::batch([show, self.close(id)]);
                 }
@@ -228,7 +407,14 @@ impl App {
                     return self.show(Surface::Main);
                 }
             }
-            SelectProfile(profile) => self.session.profile = profile,
+            SelectProfile(name) => {
+                self.main.folds.remove("Confirm delete");
+                self.quick.folds.remove("Confirm delete");
+                self.session.profiles.select(&name);
+                self.session.notice = "Local profile selected · Hardware unchanged".into();
+                tray::sync(&self.session.profiles);
+                self.session.persist();
+            }
             Quit => return iced::exit(),
         }
         Task::none()
@@ -258,9 +444,9 @@ impl App {
             &self.session,
             self.demand(),
             if surface == Surface::Quick {
-                self.quick.sources
+                &self.quick
             } else {
-                self.main.sources
+                &self.main
             },
             self.tray_online == Some(false),
         )

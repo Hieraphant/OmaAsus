@@ -107,7 +107,7 @@ pub(super) fn collect(scan: &Scan, out: &mut Batch) {
         "Configuration path",
         "XDG_CONFIG_HOME",
         config
-            .map(|root| root.join("omaasus/config.toml").display().to_string())
+            .map(|root| root.join("omaasus/fa617nt-v1.tsv").display().to_string())
             .ok_or("Home directory unavailable".into()),
     );
     let mut files = vec![

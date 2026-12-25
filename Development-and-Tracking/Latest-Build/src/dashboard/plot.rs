@@ -12,7 +12,7 @@ use iced_tiny_skia::graphics::geometry::{
 use std::{sync::Arc, time::Instant};
 
 #[derive(Clone, Copy)]
-pub(super) enum Scale {
+pub(crate) enum Scale {
     Temperature,
     Load,
     Power,
@@ -44,7 +44,7 @@ struct Plot {
     height: f32,
 }
 
-pub(super) fn chart(
+pub(crate) fn chart(
     store: &Arc<Store>,
     lines: &[(&'static str, Color)],
     scale: Scale,

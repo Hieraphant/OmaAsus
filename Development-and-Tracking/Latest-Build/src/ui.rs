@@ -1,7 +1,10 @@
 //! Main and Quick share the same page frame and visual language.
 use iced::{
     Border, Center, Color, Element, Fill, Font, Theme, color,
-    widget::{Column, Row, button, column, container, responsive, row, scrollable, space, text},
+    widget::{
+        Column, Row, button, column, container, responsive, row, scrollable, slider, space, text,
+        text_input,
+    },
 };
 
 use super::{Message, Page, Session, Surface};
@@ -29,10 +32,11 @@ pub(crate) fn box_style(background: Color, border: Color) -> container::Style {
 pub(crate) fn action(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let (bg, fg) = match (active, status) {
+            (false, button::Status::Disabled) => (BACKGROUND.scale_alpha(0.5), color!(0x80928a)),
             (_, button::Status::Pressed) => (color!(0x52b28c), BACKGROUND),
             (true, _) => (MINT, BACKGROUND),
             (_, button::Status::Hovered) => (LINE, WHITE),
-            _ => (PANEL, MUTED),
+            _ => (color!(0x21372f), WHITE),
         };
         button::Style {
             background: Some(bg.into()),
@@ -44,6 +48,25 @@ pub(crate) fn action(active: bool) -> impl Fn(&Theme, button::Status) -> button:
             ..Default::default()
         }
     }
+}
+
+pub(crate) fn rail(theme: &Theme, status: slider::Status) -> slider::Style {
+    let mut style = slider::default(theme, status).with_circular_handle(6);
+    style.rail.backgrounds = (MINT.into(), LINE.into());
+    style.handle.background = WHITE.into();
+    style
+}
+pub(crate) fn field(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let mut style = text_input::default(theme, status);
+    style.background = BACKGROUND.into();
+    style.value = WHITE;
+    style.placeholder = MUTED;
+    style.border.color = if matches!(status, text_input::Status::Focused { .. }) {
+        MINT
+    } else {
+        LINE
+    };
+    style
 }
 
 pub(crate) fn caption(value: impl Into<String>) -> iced::widget::Text<'static> {
@@ -125,19 +148,41 @@ fn tabs(surface: Surface, active: Page) -> Element<'static, Message> {
     rows.into()
 }
 
-pub fn shell(
+pub fn shell<'a>(
     surface: Surface,
     page: Page,
-    session: &Session,
+    session: &'a Session,
     demand: crate::telemetry::Demand,
-    sources: bool,
+    window: &'a crate::Window,
     tray_missing: bool,
-) -> Element<'_, Message> {
+) -> Element<'a, Message> {
     let quick = surface == Surface::Quick;
     let workspace = responsive(move |size| {
-        let body =
-            crate::readings::content(page, surface, session, demand, sources, size.width >= 760.0);
-        scrollable(body).spacing(6).height(Fill).width(Fill).into()
+        let body = if page == Page::Dashboard || window.sources {
+            crate::readings::content(
+                page,
+                surface,
+                session,
+                demand,
+                window.sources,
+                size.width >= 760.,
+            )
+        } else {
+            crate::panel::content(
+                page,
+                surface,
+                session,
+                demand,
+                (size.width - 16.).max(280.),
+                &window.folds,
+            )
+        };
+        scrollable(body)
+            .id(surface.scroll_id())
+            .spacing(6)
+            .height(Fill)
+            .width(Fill)
+            .into()
     });
     let frame = column![header(quick, tray_missing), tabs(surface, page), workspace]
         .spacing(if quick { 8 } else { 12 })
@@ -146,6 +191,12 @@ pub fn shell(
     container(frame)
         .center_x(Fill)
         .height(Fill)
-        .style(|_| container::background(BACKGROUND))
+        .style(move |_| {
+            container::background(if quick {
+                BACKGROUND.scale_alpha(session.quick.opacity as f32 / 100.)
+            } else {
+                BACKGROUND
+            })
+        })
         .into()
 }

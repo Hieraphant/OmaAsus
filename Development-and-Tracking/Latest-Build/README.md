@@ -2,8 +2,9 @@
 
 Dashboard, Processor, Graphics, Cooling, ASUS and Settings share one
 read-only telemetry service with Quick. **Sources** shows the origin and
-age of each field. The tray profile is still an in-memory selection.
-The only telemetry setting is the session's shared sampling rate.
+age of each field. Both windows and the tray share one local profile.
+Hardware actions are inactive. The editors can save local requests without
+calling a helper, changing firmware or tracking OS power mode.
 [Checklist v3](../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html),
 the [hardware paths](../../Verified-Hardware-and-Checklist/Hardware-Paths)
 and the [installed software baseline](../../Install-Build-Directions/Installed-Software.md)
@@ -57,7 +58,7 @@ launch runs independently.
    content below the tabs. **Open main window** moves the selected page to
    the main window and hides Quick.
 3. Left-click the tray icon to toggle Quick. Middle-click to show or focus
-   the main window. Right-click to select a simulated app profile.
+   the main window. Right-click to select a local app profile.
 4. Close both windows. Reopen them from the tray and check that their state
    survived. Choose **Quit OmaAsus** in the tray menu to exit.
 
@@ -78,10 +79,49 @@ the detailed readings on that surface. **Hide sources** returns to the
 graphs. The RX's runtime state applies to its own sensors. A sleeping
 RX can still have a valid skin reading from RyzenAdj.
 
-The highlighted profile follows the simulated tray selection. No settings
-are applied. The profile buttons, Retry, manual OS mode and keyboard
-brightness are inactive. Only brightness shows device readback in the
-Quick controls. This build never queries the active OS power mode.
+The highlighted profile is the local editing target. No hardware settings
+are applied. Retry, manual OS mode and immediate brightness changes remain
+inactive. Quick shows the current keyboard brightness when available.
+
+## Using the device pages
+
+- **Processor** keeps native CPU edits separate from the RyzenAdj editor.
+  Revert affects CPU edits only. Load profile draft and Clear draft affect
+  the 15 power and thermal fields and the optional behavior command only.
+  A reported LIMIT is distinct from a live VALUE and from the draft.
+- **Graphics** keeps drafts by PCI address. Quick has one adapter selector
+  and an expandable details section. Discard draft reloads saved requests.
+  Refresh preserves edits. Both current RX bounds must allow a whole-watt
+  request. A missing or changed bound does not erase a saved cap or disable
+  an independent performance mode edit.
+- **Cooling** edits one fan at a time. Drag any handle horizontally or
+  vertically to push its neighbors. Arrow keys edit the selected point.
+  Release, presets and explicit Auto save only the selected fan locally.
+  The live mode and active firmware table stay visible separately.
+- **ASUS** previews transitions and restart requirements. Cancel or a
+  changed starting pair discards the preview. Keyboard drafts can be saved
+  independently. Unknown effects remain unspecified.
+- **Settings** offers profile inspection, creation, duplication, renaming,
+  default selection and deletion of custom profiles. Choose **Use locally**
+  or select a profile from a Dashboard or the tray to switch editing targets.
+  Saving CPU, RyzenAdj or GPU requests merges filled values. Remove individual
+  entries or clear the saved settings in Settings. Undo restores the previous
+  saved entries. Clearing leaves drafts intact. Hardware activation and
+  automatic reapplication remain off.
+
+Live sessions store explicit saves, profile selection, sampling rate and Quick
+preferences in `$XDG_CONFIG_HOME/omaasus/fa617nt-v1.tsv` (normally
+`~/.config/omaasus/fa617nt-v1.tsv`). This separate versioned file leaves the
+original application's config untouched. The app reports load and save errors.
+It does not replace invalid files. Drafts and Undo history are session-only.
+Simulation and fixture modes keep all preferences and profiles in memory.
+
+Quick has a 360–640 px width and a maximum height with a Screen setting.
+Position and margins are compositor requests. Wayland may place the window
+itself. Opacity affects the backdrop. The recorder tests a combination
+while OmaAsus is focused. For a global shortcut, assign `omaasus toggle`
+in desktop settings. Avoid assigning one combination in both places if
+the desktop also forwards the event to the focused window.
 
 ## Reusing the reader
 
@@ -155,7 +195,7 @@ shortens detail refreshes from 15 seconds to 3 seconds. Opening a page
 does not force a new sample. ASUS Refresh requests platform readings.
 Refresh on either graphics card requests both adapters' details. Each
 request joins the next native poll, so repeated clicks in either window
-share the same read and result. Neither action applies any settings.
+share the same read and result. Settings Re-check coalesces inventory and service probes the same way.
 
 - The native worker reads CPU counters, temperatures, GPU sensors, actual
   RX cap bounds and ASUS tachometers. It also handles due configuration,

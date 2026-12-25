@@ -1,0 +1,187 @@
+//! Shared page chrome. Each render borrows a single snapshot, never a device.
+pub(crate) use crate::{
+    Message,
+    ui::{AMBER, BACKGROUND, LINE, MINT, MUTED, PANEL, WHITE, action, box_style, caption},
+};
+use crate::{
+    Page, Session, Surface,
+    telemetry::{Demand, Reading, Store, Value},
+};
+use iced::{
+    Center, Fill,
+    widget::{button, column, container, row, space, text},
+};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
+
+pub type Tile = iced::Element<'static, Message>;
+pub fn card(body: impl Into<Tile>) -> Tile {
+    container(body.into())
+        .padding(12)
+        .width(Fill)
+        .style(|_| box_style(PANEL, LINE))
+        .into()
+}
+pub fn tag(label: impl Into<String>) -> Tile {
+    caption(label.into().to_uppercase()).color(MINT).into()
+}
+pub fn btn(label: impl Into<String>, active: bool, msg: Option<Message>) -> Tile {
+    button(text(label.into()).size(12))
+        .padding([6, 8])
+        .style(action(active))
+        .on_press_maybe(msg)
+        .into()
+}
+pub fn note(label: impl Into<String>) -> Tile {
+    text(label.into()).size(12).color(MUTED).into()
+}
+pub fn heading(label: impl Into<String>) -> Tile {
+    text(label.into()).size(16).color(WHITE).into()
+}
+pub fn split(label: impl Into<String>, value: impl Into<String>) -> Tile {
+    row![
+        text(label.into())
+            .size(13)
+            .color(MUTED)
+            .width(iced::FillPortion(5)),
+        text(value.into())
+            .size(13)
+            .color(WHITE)
+            .width(iced::FillPortion(7))
+            .align_x(iced::Right)
+    ]
+    .spacing(8)
+    .align_y(Center)
+    .into()
+}
+pub struct View<'a> {
+    pub store: &'a Arc<Store>,
+    pub now: Instant,
+    pub demand: Demand,
+    pub quick: bool,
+    pub width: f32,
+    pub session: &'a Session,
+    pub surface: Surface,
+    pub folds: &'a BTreeSet<&'static str>,
+}
+impl View<'_> {
+    pub fn reading(&self, key: &str) -> Option<Reading<'_>> {
+        self.store.reading(key, self.now, self.demand)
+    }
+    pub fn number(&self, key: &str) -> Option<f64> {
+        self.reading(key).filter(|r| !r.stale)?.field.numeric()
+    }
+    pub fn string(&self, key: &str) -> Option<&str> {
+        match self
+            .reading(key)
+            .filter(|r| !r.stale)?
+            .field
+            .value
+            .as_ref()
+            .ok()?
+        {
+            Value::Text(s) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn value(&self, key: &str) -> String {
+        self.reading(key)
+            .map(|r| crate::readings::display(key, &r).0)
+            .unwrap_or_else(|| "Unavailable".into())
+    }
+    pub fn profile(&self) -> &str {
+        &self.session.profiles.current().name
+    }
+    pub fn draft(&self, key: &str) -> &str {
+        self.session
+            .profiles
+            .current()
+            .draft
+            .get(key)
+            .map_or("", String::as_str)
+    }
+    pub fn saved(&self, key: &str) -> &str {
+        self.session
+            .profiles
+            .current()
+            .saved
+            .get(key)
+            .map_or("", String::as_str)
+    }
+    pub fn has_previous(&self, key: &str) -> bool {
+        self.session.profiles.current().previous.contains_key(key)
+    }
+    pub fn previous(&self, key: &str) -> &str {
+        self.session
+            .profiles
+            .current()
+            .previous
+            .get(key)
+            .map_or("", String::as_str)
+    }
+    pub fn expanded(&self, key: &str) -> bool {
+        self.folds.contains(key)
+    }
+}
+pub fn content(
+    page: Page,
+    surface: Surface,
+    session: &Session,
+    demand: Demand,
+    width: f32,
+    folds: &BTreeSet<&'static str>,
+) -> Tile {
+    let store = session.telemetry.snapshot();
+    let quick = surface == Surface::Quick;
+    let v = View {
+        store: &store,
+        now: Instant::now(),
+        demand,
+        width,
+        quick,
+        session,
+        surface,
+        folds,
+    };
+    let mut line = row![
+        text(page.label())
+            .size(if quick { 19 } else { 23 })
+            .color(WHITE),
+        space::horizontal()
+    ]
+    .align_y(Center)
+    .spacing(7);
+    line = line.push(note(format!("Helper · {}", v.value("system.helper"))));
+    line = line.push(btn("Sources", false, Some(Message::Sources(surface))));
+    let body = column![
+        line,
+        row![
+            note(format!(
+                "{}  ·  {}",
+                session.telemetry.mode().label(),
+                v.profile()
+            )),
+            space::horizontal(),
+            caption("Hardware read-only").color(AMBER)
+        ]
+        .spacing(6)
+    ]
+    .spacing(8);
+    let mut info = column![].spacing(4);
+    if !session.notice.is_empty() {
+        info = info.push(note(&session.notice));
+    }
+    if let Some(error) = &session.error {
+        info = info.push(caption(error).color(AMBER));
+    }
+    body.push(info)
+        .push(match page {
+            Page::Processor => crate::processor::view(&v),
+            Page::Graphics => crate::graphics::view(&v),
+            Page::Cooling => crate::cooling::view(&v),
+            Page::Asus => crate::asus::view(&v),
+            Page::Settings => crate::settings::view(&v),
+            Page::Dashboard => unreachable!(),
+        })
+        .width(Fill)
+        .into()
+}

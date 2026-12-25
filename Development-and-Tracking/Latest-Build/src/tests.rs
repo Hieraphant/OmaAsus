@@ -66,7 +66,7 @@ fn tray_only_session_retains_shared_state_and_can_expand_into_a_new_main() {
     let old = app.main.id.unwrap();
     send(&mut app, Message::Close(old));
     assert!(app.main.id.is_none() && app.quick.id.is_none());
-    send(&mut app, Message::SelectProfile(Profile::Performance));
+    send(&mut app, Message::SelectProfile("Performance".to_owned()));
     send(&mut app, Message::Rate(4));
     send(&mut app, Message::ToggleQuick);
     send(&mut app, Message::Navigate(Surface::Quick, Page::Graphics));
@@ -77,7 +77,10 @@ fn tray_only_session_retains_shared_state_and_can_expand_into_a_new_main() {
     send(&mut app, Message::Close(old)); // a stale event cannot close a newer window
     assert_ne!(app.main.id.unwrap(), old);
     assert_eq!(app.main.page, Page::Graphics);
-    assert_eq!(app.session.profile, Profile::Performance);
+    assert_eq!(
+        app.session.profiles.current().name,
+        "Performance".to_owned()
+    );
     assert_eq!(app.session.hz, 4);
 }
 
@@ -191,4 +194,95 @@ fn both_surfaces_build_readings_from_a_single_simulated_feed() {
         drop(app);
         task.await.unwrap();
     });
+}
+
+#[test]
+fn profile_management_never_activates_an_inspected_copy_or_crosses_drafts() {
+    let mut app = App::default();
+    let key = "RX 7700S (0000:03:00.0) · Power cap (W)";
+    send(&mut app, Message::SaveOne(key.into(), "110".into()));
+    send(&mut app, Message::Edit(key.into(), "115".into()));
+    for op in [
+        Manage::Duplicate,
+        Manage::Name("Docked".into()),
+        Manage::Rename,
+        Manage::Default,
+        Manage::Clear(None),
+    ] {
+        send(&mut app, Message::Manage(op));
+    }
+    let profiles = &app.session.profiles;
+    assert_eq!(profiles.current().name, "Balanced");
+    assert_eq!(profiles.current().saved[key], "110");
+    assert_eq!(profiles.current().draft[key], "115");
+    assert_eq!(profiles.fallback, 3);
+    assert!(profiles.list[3].saved.is_empty());
+    send(&mut app, Message::Manage(Manage::Undo));
+    send(&mut app, Message::SelectProfile("Docked".into()));
+    assert_eq!(app.session.profiles.current().saved[key], "110");
+    assert!(app.session.profiles.current().draft.is_empty());
+    send(&mut app, Message::Manage(Manage::Delete));
+    assert_eq!(app.session.profiles.current().name, "Balanced");
+    assert_eq!(app.session.profiles.current().draft[key], "115");
+    send(&mut app, Message::Manage(Manage::Delete));
+    assert_eq!(app.session.profiles.list.len(), 3);
+}
+
+#[test]
+fn merging_and_resetting_local_edits_stays_with_the_requested_device() {
+    let mut s = Session::default();
+    s.edit("CPU · EPP".into(), "power".into());
+    s.edit("CPU · SMT".into(), "Off".into());
+    s.edit("RyzenAdj · PPT fast (W)".into(), "30".into());
+    s.save_group("CPU · ");
+    assert_eq!(s.profiles.current().saved.len(), 2);
+    s.reset_group("CPU · ", false);
+    s.edit("CPU · Governor".into(), "performance".into());
+    s.save_group("CPU · ");
+    s.save_group("RyzenAdj · ");
+    s.reset_group("RyzenAdj · ", false);
+    assert_eq!(s.profiles.current().draft.len(), 1);
+    s.reset_group("RyzenAdj · ", true);
+    let p = s.profiles.current();
+    assert_eq!(p.draft["RyzenAdj · PPT fast (W)"], "30");
+    assert_eq!(p.saved["CPU · SMT"], "Off");
+    assert!(!p.saved.contains_key("CPU · EPP"));
+    assert_eq!(p.saved.len(), 3);
+}
+
+#[test]
+fn first_fan_edit_has_a_clearable_previous_state_and_no_hidden_draft() {
+    let mut s = Session::default();
+    let key = "Cooling · CPU fan";
+    s.save_one(key.into(), "Auto".into());
+    assert_eq!(s.profiles.current().previous[key], "");
+    assert!(!s.profiles.current().draft.contains_key(key));
+    s.save_one(key.into(), String::new());
+    assert!(s.profiles.current().saved.is_empty());
+    assert_eq!(s.profiles.current().previous[key], "Auto");
+}
+
+#[test]
+fn quick_limits_respect_screen_and_shared_settings() {
+    let mut q = model::Quick::default();
+    let screen = Size::new(1200., 800.);
+    q.adjust(Preference::Height(390));
+    q.adjust(Preference::Width(900));
+    q.adjust(Preference::Opacity(30));
+    assert_eq!(q.maximum(Some(screen)).height, 768.);
+    assert_eq!((q.width, q.opacity), (640, 50));
+    for (i, x) in [16., 280., 544.].into_iter().enumerate() {
+        q.adjust(Preference::Anchor(i));
+        assert_eq!(q.position(screen, Size::new(640., 510.)).x, x);
+    }
+}
+
+#[test]
+fn gpu_preview_cancels_without_a_verified_start_pair() {
+    use telemetry::GpuMode::*;
+    let mut app = App::default();
+    send(&mut app, Message::PreviewGpu(Some((Hybrid, Integrated))));
+    send(&mut app, Message::Redraw);
+    assert!(app.session.gpu_preview.is_none());
+    assert!(app.session.profiles.current().saved.is_empty());
 }

@@ -472,3 +472,21 @@ fn public_subscribers_share_snapshots_and_shutdown_with_the_feed() {
         assert!(main.has_changed().is_err());
     });
 }
+
+#[test]
+fn recheck_from_two_settings_views_only_reschedules_inventory_and_bus() {
+    let mut engine = Engine::default();
+    let at = Instant::now();
+    collect(&mut engine, at);
+    let d = Demand {
+        main: Some(Page::Settings),
+        quick: Some(Page::Settings),
+        hz: 2,
+    };
+    let feed = Feed::default();
+    feed.refresh_inventory();
+    feed.refresh_inventory();
+    let jobs = engine.poll(at + d.period(), d, &feed.refresh);
+    let groups: Vec<_> = jobs.into_iter().flat_map(|job| job.groups).collect();
+    assert_eq!(groups, [Group::Native, Group::Inventory, Group::Services]);
+}
