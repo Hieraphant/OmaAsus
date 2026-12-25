@@ -72,9 +72,9 @@ fn main() -> iced::Result {
     )
     .title(App::title)
     .subscription(App::subscription)
-    .theme(|_: &App, _| iced::Theme::Dark)
-    .style(|_, _| iced::theme::Style {
-        background_color: iced::Color::TRANSPARENT,
+    .theme(ui::theme)
+    .style(|_, theme| iced::theme::Style {
+        background_color: theme.palette().background,
         text_color: ui::WHITE,
     })
     .run()
@@ -184,6 +184,7 @@ struct App {
     started: bool,
     main: Window,
     quick: Window,
+    quick_open_opacity: u16,
     // Iced may ask for a final title and view before the native close completes.
     closing_quick: Option<window::Id>,
     session: Session,
@@ -255,6 +256,7 @@ impl App {
         let mut options = surface.settings();
         if surface == Surface::Quick {
             let q = &self.session.quick;
+            self.quick_open_opacity = q.opacity;
             options.transparent = true;
             options.size.width = f32::from(q.width);
             let max = q.maximum(None);

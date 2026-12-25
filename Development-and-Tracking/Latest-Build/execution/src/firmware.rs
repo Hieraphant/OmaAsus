@@ -27,12 +27,7 @@ impl Batch<'_> {
         } else {
             return self.advance(from, to);
         };
-        Report::manual(
-            "GPU Mode",
-            to.label(),
-            result,
-            Request::GpuMode { from, to },
-        )
+        Report::firmware(to.label(), result)
     }
 
     fn advance(&mut self, mut from: GpuMode, to: GpuMode) -> Report {
@@ -50,60 +45,37 @@ impl Batch<'_> {
                     format!("Simulate restart to verify {}", step.target.label()),
                     false,
                 );
-                return Report::manual("GPU Mode", to.label(), result, Request::Restart);
+                return Report::firmware(to.label(), result);
             }
             if let Err(result) = self.change(from, step, fault) {
-                return Report::manual(
-                    "GPU Mode",
-                    to.label(),
-                    result,
-                    Request::GpuMode { from, to },
-                );
+                return Report::firmware(to.label(), result);
             }
             from = step.target;
         }
         let result = ResultInfo::applied(format!("Verified {} {:?}", to.label(), to.pair()));
-        Report::manual(
-            "GPU Mode",
-            to.label(),
-            result,
-            Request::GpuMode { from, to },
-        )
+        Report::firmware(to.label(), result)
     }
 
     pub(super) fn restart(&mut self) -> Report {
         let Some(p) = self.engine.pending else {
-            return Report::manual(
-                "GPU Mode",
-                "Restart",
-                ResultInfo::invalid("No pending GPU Mode"),
-                Request::Restart,
-            );
+            return Report::firmware("Restart", ResultInfo::invalid("No pending GPU Mode"));
         };
         // No other firmware transition may supersede this checkpoint.
         if self.mode() != Some(p.from) {
             self.engine.pending = None;
-            return Report::manual(
-                "GPU Mode",
+            return Report::firmware(
                 p.destination.label(),
                 ResultInfo::invalid("Unexpected starting mode. Stopped before changing the RX."),
-                Request::Restart,
             );
         }
         let fault = self.engine.fault.take().or(p.fault);
         if let Err(result) = self.change(p.from, p.step, fault) {
             // An unavailable restart remains pending. A verified mismatch
             // requires reissuing the original MUX request, never the next step.
-            let retry = if result.outcome == Outcome::Mismatch {
+            if result.outcome == Outcome::Mismatch {
                 self.engine.pending = None;
-                Request::GpuMode {
-                    from: p.from,
-                    to: p.destination,
-                }
-            } else {
-                Request::Restart
-            };
-            return Report::manual("GPU Mode", p.destination.label(), result, retry);
+            }
+            return Report::firmware(p.destination.label(), result);
         }
         self.engine.pending = None;
         // ASUS temporary lighting reverts to the simulated startup values.

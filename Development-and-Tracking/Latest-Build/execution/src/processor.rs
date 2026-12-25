@@ -11,7 +11,7 @@ const FLOOR: &str = "CPU · Frequency floor (MHz)";
 const CEILING: &str = "CPU · Frequency ceiling (MHz)";
 const MODE: &str = "RyzenAdj · Performance mode";
 
-const RYZEN: [(&str, &str); 15] = [
+pub const RYZEN: [(&str, &str); 15] = [
     ("STAPM (W)", "apu.stapm.limit"),
     ("PPT fast (W)", "apu.fast.limit"),
     ("PPT slow (W)", "apu.slow.limit"),
@@ -44,9 +44,10 @@ impl Batch<'_> {
                 "Max performance" if cooling.cpu_failed => {
                     ResultInfo::invalid("CPU fan update required before Max performance")
                 }
-                "Power saving" | "Max performance" => {
-                    self.write_only("RyzenAdj behavior sent · no readback")
-                }
+                "Power saving" | "Max performance" => self.write_only(
+                    Command::Behavior(&mode),
+                    "RyzenAdj behavior sent · no readback",
+                ),
                 _ => ResultInfo::invalid("Unknown RyzenAdj performance mode"),
             };
             report.add(MODE, &mode, &result);
@@ -66,7 +67,7 @@ impl Batch<'_> {
             return ResultInfo::invalid("Invalid precision or outside RyzenAdj command range");
         };
         if source.is_empty() {
-            return self.write_only("PROCHOT recovery sent · no readback");
+            return self.write_only(Command::Prochot(n), "PROCHOT recovery sent · no readback");
         }
         let Some(current) = self.number(source) else {
             return ResultInfo::blocked(format!("{source} unavailable"));
@@ -255,7 +256,7 @@ impl Batch<'_> {
 }
 
 // Never round into an accepted command. u32::MAX is RyzenAdj's unset sentinel.
-fn native(raw: &str, milli: bool) -> Option<u32> {
+pub fn native(raw: &str, milli: bool) -> Option<u32> {
     let raw = raw.trim();
     let (integer, decimal) = raw.split_once('.').unwrap_or((raw, ""));
     if integer.is_empty() && decimal.is_empty()

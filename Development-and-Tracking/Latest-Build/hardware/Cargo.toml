@@ -1,0 +1,12 @@
+[package]
+name = "fa617nt-hardware"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+fa617nt-execution = { path = "../execution" }
+fa617nt-telemetry = { path = "../telemetry" }
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "time", "sync"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }

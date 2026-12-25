@@ -3,7 +3,7 @@
 use super::{DGPU, IGPU};
 use std::collections::BTreeMap;
 
-pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
+pub fn files(tick: u64) -> BTreeMap<String, String> {
     let wave = |period: u64| {
         let phase = tick % period;
         phase.min(period - phase)

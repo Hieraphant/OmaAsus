@@ -3,13 +3,16 @@
 Dashboard, Processor, Graphics, Cooling, ASUS and Settings share one
 read-only telemetry service with Quick. **Sources** shows the origin and
 age of each field. Both windows and the tray share one local profile.
-Only `--simulate` enables execution. It changes an in-memory register bank.
+In the GUI, only `--simulate` enables execution. It changes an in-memory register bank.
 Live and fixture sessions remain read-only at the device boundary. Local
 profile editing never requires a helper or tracks the current OS power mode.
 [Checklist v3](../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html),
 the [hardware paths](../../Verified-Hardware-and-Checklist/Hardware-Paths)
 and the [installed software baseline](../../Install-Build-Directions/Installed-Software.md)
 describe the target machine. The reader needs no new system service.
+
+The [hardware library and CLI](hardware/README.md) use the same request rules.
+Physical execution is disabled in H009. The CLI supports isolated mock devices.
 
 ## Build and run
 
@@ -217,7 +220,7 @@ write-only keyboard effect stays unavailable.
 Transitions between Integrated and Ultimate pass through Hybrid.
 Changing `gpu_mux_mode` needs a restart. Verify fresh readback with
 `GpuStep::verify` after any required restart before planning the next step.
-There is no hardware writer or restart command in this build.
+The hardware backend stages a manual checkpoint in its mock device. No command reboots the machine. GPU Mode is excluded from general Retry.
 
 ## Acquisition and limits
 
@@ -256,6 +259,5 @@ share the same read and result. Settings Re-check coalesces inventory and servic
   samples per tracked channel in memory. Fan peak labels describe this
   session only.
 
-The simulated execution tests do not establish physical readback, device
-write authorization, helper policy or release readiness. See the
-[H008 verification record](../Registers/Build-Register-Tracker/H008/Verification.md).
+The simulator and mock device tests do not establish physical readback, installed permissions or release readiness. See the
+[build register](../Registers/Build-Register-Tracker/BUILD.md).

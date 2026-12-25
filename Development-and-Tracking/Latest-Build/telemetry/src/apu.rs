@@ -73,7 +73,48 @@ fn skin_limit(scan: &Scan) -> Result<f64, String> {
     Err("Kernel PMF did not report stt_min".into())
 }
 
+/// Read the bound FA617NT kernel PMF provider once, without any mailbox access.
+pub fn read_stt_min() -> Result<f64, String> {
+    skin_limit(&Scan::default())
+}
+
 pub(super) fn collect(scan: &Scan, out: &mut Batch, output: Result<&str, String>) {
+    parse(out, output);
+    out.number(
+        "apu.stt_min",
+        "STT_MIN_LIMIT",
+        LIMITS,
+        "W",
+        skin_limit(scan),
+    );
+}
+
+/// Decode a supplied report using the same labels, native units and validated
+/// table offsets as the scheduled reader. Never substitute a VALUE for LIMIT.
+pub fn parse_ryzen_limits(report: &str) -> BTreeMap<String, f64> {
+    let mut out = Batch::default();
+    parse(&mut out, Ok(report));
+    out.0
+        .into_iter()
+        .filter(|(k, _)| {
+            k.ends_with(".limit") || matches!(k.as_str(), "apu.stapm_time" | "apu.slow_time")
+        })
+        .filter_map(|(k, field)| Some((k, field.numeric().filter(|v| *v >= 0.0)?)))
+        .collect()
+}
+
+// Never accept a conflicting duplicate as an authoritative readback.
+fn record(map: &mut BTreeMap<String, Option<f64>>, name: &str, n: Option<f64>) {
+    map.entry(name.to_ascii_uppercase())
+        .and_modify(|v| {
+            if *v != n {
+                *v = None
+            }
+        })
+        .or_insert(n);
+}
+
+fn parse(out: &mut Batch, output: Result<&str, String>) {
     let mut headers = BTreeMap::new();
     let mut values = BTreeMap::new();
     let mut offsets = BTreeMap::new();
@@ -87,12 +128,15 @@ pub(super) fn collect(scan: &Scan, out: &mut Batch, output: Result<&str, String>
             if name.starts_with("0x") || name.starts_with("0X") {
                 if supported_dump
                     && (name.eq_ignore_ascii_case("0x0A80") || name.eq_ignore_ascii_case("0x0A84"))
-                    && let Some(s) = seconds(raw)
                 {
-                    offsets.insert(name.to_ascii_uppercase(), s);
+                    record(&mut offsets, name, seconds(raw));
                 }
-            } else if let Some(value) = raw.parse::<f64>().ok().filter(|v| v.is_finite()) {
-                values.insert(name.to_ascii_uppercase(), value);
+            } else {
+                record(
+                    &mut values,
+                    name,
+                    raw.parse::<f64>().ok().filter(|v| v.is_finite()),
+                );
             }
         } else if let Some((name, value)) = line.split_once(':') {
             let name = match name.trim() {
@@ -135,6 +179,7 @@ pub(super) fn collect(scan: &Scan, out: &mut Batch, output: Result<&str, String>
             let value = values
                 .get(&name.to_ascii_uppercase())
                 .copied()
+                .flatten()
                 .ok_or_else(|| missing(&name));
             out.number(&format!("apu.{key}.{part}"), &name, INFO, unit, value);
         }
@@ -148,6 +193,7 @@ pub(super) fn collect(scan: &Scan, out: &mut Batch, output: Result<&str, String>
         let reported = values
             .get(&label.to_ascii_uppercase())
             .copied()
+            .flatten()
             .filter(|s| (0.0..=f64::from(u32::MAX)).contains(s));
         if let Some(s) = reported {
             out.number(key, label, INFO, "s", Ok(s));
@@ -155,6 +201,7 @@ pub(super) fn collect(scan: &Scan, out: &mut Batch, output: Result<&str, String>
             let value = offsets
                 .get(&offset.to_ascii_uppercase())
                 .copied()
+                .flatten()
                 .filter(|_| rembrandt)
                 .ok_or_else(|| missing(label));
             out.number(
@@ -166,13 +213,6 @@ pub(super) fn collect(scan: &Scan, out: &mut Batch, output: Result<&str, String>
             );
         }
     }
-    out.number(
-        "apu.stt_min",
-        "STT_MIN_LIMIT",
-        LIMITS,
-        "W",
-        skin_limit(scan),
-    );
 }
 
 #[cfg(test)]

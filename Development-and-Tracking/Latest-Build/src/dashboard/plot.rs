@@ -69,6 +69,34 @@ fn x_fraction(at: Instant, first: Instant, last: Instant) -> f32 {
     }
 }
 
+// Avoid stroking redundant joins along straight runs. Keep the range
+// of slopes from the last emitted point which fit
+// every intervening point to 1/8 logical pixel. Preserve each extremum and
+// repeated timestamp. Inspection still addresses the complete input trace.
+fn trace_lines(start: Point, points: impl Iterator<Item = Point>, mut line: impl FnMut(Point)) {
+    let mut anchor = start;
+    let mut prev = start;
+    let mut range = f32::NEG_INFINITY..=f32::INFINITY;
+    for next in points {
+        let slope = (next.y - anchor.y) / (next.x - anchor.x);
+        let turn = (next.y - prev.y) * (prev.y - anchor.y) < 0.;
+        if prev.x <= anchor.x || next.x <= prev.x || turn || !range.contains(&slope) {
+            if prev != anchor {
+                line(prev);
+            }
+            anchor = prev;
+            range = f32::NEG_INFINITY..=f32::INFINITY;
+        }
+        if next.x > anchor.x {
+            let dx = next.x - anchor.x;
+            let dy = next.y - anchor.y;
+            range = range.start().max((dy - 0.125) / dx)..=range.end().min((dy + 0.125) / dx);
+        }
+        prev = next;
+    }
+    line(prev);
+}
+
 impl Plot {
     fn paint(&self, frame: &mut Frame<Renderer>, pointer: Option<Point>) {
         let (w, h) = (frame.width() - 10., frame.height() - 10.);
@@ -126,9 +154,7 @@ impl Plot {
                 }
                 let path = Path::new(|path| {
                     path.move_to(start);
-                    for p in iter {
-                        path.line_to(p);
-                    }
+                    trace_lines(start, iter, |point| path.line_to(point));
                 });
                 frame.stroke(
                     &path,
@@ -277,6 +303,27 @@ impl Widget<Message, Theme, Renderer> for Plot {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn trace_strokes_preserve_extrema_timings_and_segment_ends() {
+        for (ys, expected) in [
+            (&[1., 2.03, 3., 4., 3., 2., 1.][..], &[0, 3, 6][..]),
+            (&[3., 3., 3., 3.], &[0, 3]),
+            (&[0., 1., 1.5], &[0, 1, 2]),
+            (&[0., 0.01, 0., 0.01], &[0, 1, 2, 3]),
+        ] {
+            let points: Vec<_> = ys
+                .iter()
+                .enumerate()
+                .map(|(i, &y)| Point::new(i as f32, y))
+                .collect();
+            let mut emitted = vec![0];
+            trace_lines(points[0], points[1..].iter().copied(), |p| {
+                emitted.push(p.x as usize)
+            });
+            assert_eq!(emitted, expected);
+        }
+    }
+
     #[test]
     fn range_and_time_axes_do_not_depend_on_a_window_or_a_poll_rate() {
         assert_eq!(Scale::Load.limits([21., 35.].into_iter()), (0., 100.));

@@ -535,6 +535,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fa617nt-hardware"
+version = "0.1.0"
+dependencies = [
+ "fa617nt-execution",
+ "fa617nt-telemetry",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "fa617nt-harness"
 version = "0.1.0"
 dependencies = [

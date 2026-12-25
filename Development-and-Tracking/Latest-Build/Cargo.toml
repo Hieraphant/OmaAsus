@@ -1,7 +1,7 @@
 [workspace]
-members = ["telemetry", "execution"]
+members = ["telemetry", "execution", "hardware"]
 exclude = ["vendor/softbuffer"]
-default-members = [".", "telemetry", "execution"]
+default-members = [".", "telemetry", "execution", "hardware"]
 resolver = "3"
 
 [package]

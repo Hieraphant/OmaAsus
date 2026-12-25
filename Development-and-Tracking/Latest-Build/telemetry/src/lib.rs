@@ -11,9 +11,11 @@ mod scan;
 mod simulation;
 mod worker;
 
+pub use apu::{parse_ryzen_limits, read_stt_min};
 pub use asus::{GpuMode, GpuStep};
 pub use routes::Section;
 use scan::Scan;
+pub use simulation::files as simulated_files;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -55,8 +57,8 @@ impl Page {
     }
 }
 
-const IGPU: &str = "/sys/bus/pci/devices/0000:78:00.0";
-const DGPU: &str = "/sys/bus/pci/devices/0000:03:00.0";
+pub const IGPU: &str = "/sys/bus/pci/devices/0000:78:00.0";
+pub const DGPU: &str = "/sys/bus/pci/devices/0000:03:00.0";
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub enum Mode {

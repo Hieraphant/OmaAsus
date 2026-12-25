@@ -17,6 +17,24 @@ pub(crate) const WHITE: Color = color!(0xeff2e5);
 pub(crate) const MUTED: Color = color!(0xa1b8ae);
 pub(crate) const AMBER: Color = color!(0xf2c98d);
 
+// Tiny-skia clears just the damaged pixels in the window color. A screen-
+// sized background quad would have to be rasterized again under a clip
+// for every separate reading or plot that changed. Keep the regular Dark
+// widget colors. When Quick opacity is edited while the window is open,
+// switch to an explicit background quad. That invalidates both alternating
+// back buffers, even if only the first saw the window clear color change.
+pub(crate) fn theme(app: &crate::App, id: iced::window::Id) -> Theme {
+    let mut palette = Theme::Dark.palette();
+    palette.background = if !app.is_quick(id) {
+        BACKGROUND
+    } else if app.session.quick.opacity == app.quick_open_opacity {
+        BACKGROUND.scale_alpha(f32::from(app.quick_open_opacity) / 100.)
+    } else {
+        Color::TRANSPARENT
+    };
+    Theme::custom_with_fn("OmaAsus", palette, |_| *Theme::Dark.extended_palette())
+}
+
 pub(crate) fn box_style(background: Color, border: Color) -> container::Style {
     container::Style {
         background: Some(background.into()),
@@ -219,12 +237,12 @@ pub fn shell<'a>(
     let screen: Element<_, _> = container(frame)
         .center_x(Fill)
         .height(Fill)
-        .style(move |_| {
-            container::background(if quick {
-                BACKGROUND.scale_alpha(session.quick.opacity as f32 / 100.)
+        .style(move |theme: &Theme| {
+            if quick && theme.palette().background == Color::TRANSPARENT {
+                container::background(BACKGROUND.scale_alpha(session.quick.opacity as f32 / 100.))
             } else {
-                BACKGROUND
-            })
+                container::Style::default()
+            }
         })
         .into();
     if session.qa_marker && session.telemetry.mode() == &crate::telemetry::Mode::Simulation {
@@ -252,4 +270,68 @@ pub fn shell<'a>(
         }
     }
     screen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{
+        Font, Pixels, Renderer, Size,
+        advanced::{Layout, Renderer as _, layout, mouse, renderer, widget::Tree},
+    };
+
+    #[test]
+    fn main_paints_only_damaged_background_and_quick_retains_its_opacity() {
+        let mut app = crate::App::default();
+        app.session.quick.opacity = 65;
+        for (quick, adjusted, size) in [
+            (false, false, Size::new(1100., 700.)),
+            (true, false, Size::new(460., 510.)),
+            (true, true, Size::new(460., 510.)),
+        ] {
+            app.quick_open_opacity = if adjusted { 85 } else { 65 };
+            let id = iced::window::Id::unique();
+            if quick {
+                app.quick.id = Some(id);
+            } else {
+                app.main.id = Some(id);
+            }
+            let theme = theme(&app, id);
+            assert_eq!(theme.extended_palette(), Theme::Dark.extended_palette());
+            let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.));
+            let mut view = app.view(id);
+            let mut tree = Tree::empty();
+            tree.diff(view.as_widget());
+            let widget = view.as_widget_mut();
+            let node = widget.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));
+            renderer.reset(node.bounds());
+            widget.draw(
+                &tree,
+                &mut renderer,
+                &theme,
+                &renderer::Style::default(),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &node.bounds(),
+            );
+            let layers = renderer.layers();
+            let mut fills = layers
+                .iter()
+                .flat_map(|l| &l.quads)
+                .filter(|(q, _)| q.bounds == node.bounds())
+                .map(|(_, b)| b);
+            if adjusted {
+                assert_eq!(theme.palette().background, Color::TRANSPARENT);
+                assert_eq!(
+                    fills.next(),
+                    Some(&iced::Background::Color(BACKGROUND.scale_alpha(0.65)))
+                );
+            } else if quick {
+                assert_eq!(theme.palette().background, BACKGROUND.scale_alpha(0.65));
+            } else {
+                assert_eq!(theme.palette().background, BACKGROUND);
+            }
+            assert_eq!(fills.next(), None);
+        }
+    }
 }

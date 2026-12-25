@@ -1,16 +1,17 @@
-//! Offline execution of FA617NT requests. Only the simulated register bank
-//! changes. The caller publishes its overlay to the shared simulated feed.
-//! There is no hardware, file, process, privilege or window backend here.
+//! Shared FA617NT request rules. The simulator owns an in-memory bank.
+//! Hardware adapters supply their own fresh state and readback through Device.
+//! No windows, permissions, file operations or IPC live in this crate.
 #![forbid(unsafe_code)]
 
 mod devices;
 mod firmware;
 mod processor;
+pub use processor::{RYZEN, native as ryzen_native};
 
 use fa617nt_telemetry::{Demand, GpuMode, Store, Value};
 use std::{collections::BTreeMap, time::Instant};
 
-type Registers = BTreeMap<String, Value>;
+pub type Registers = BTreeMap<String, Value>;
 type Settings = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,14 @@ impl Report {
             retryable: result.retryable,
         });
     }
+    /// A firmware failure always requires explicit review or restart verification.
+    pub fn firmware(value: &str, mut result: ResultInfo) -> Self {
+        result.retryable = false;
+        let mut report = Self::default();
+        report.add("GPU Mode", value, &result);
+        report
+    }
+
     fn manual(key: &str, value: &str, result: ResultInfo, retry: Request) -> Self {
         let mut report = Self::default();
         if result.retryable {
@@ -122,30 +131,30 @@ impl Report {
 }
 
 #[derive(Debug, Clone)]
-struct ResultInfo {
+pub struct ResultInfo {
     outcome: Outcome,
     reason: String,
     retryable: bool,
 }
 
 impl ResultInfo {
-    fn new(outcome: Outcome, reason: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(outcome: Outcome, reason: impl Into<String>, retryable: bool) -> Self {
         Self {
             outcome,
             reason: reason.into(),
             retryable,
         }
     }
-    fn applied(reason: impl Into<String>) -> Self {
+    pub fn applied(reason: impl Into<String>) -> Self {
         Self::new(Outcome::Applied, reason, false)
     }
-    fn invalid(reason: impl Into<String>) -> Self {
+    pub fn invalid(reason: impl Into<String>) -> Self {
         Self::new(Outcome::Skipped, reason, false)
     }
-    fn blocked(reason: impl Into<String>) -> Self {
+    pub fn blocked(reason: impl Into<String>) -> Self {
         Self::new(Outcome::Skipped, reason, true)
     }
-    fn mismatch(reason: impl Into<String>) -> Self {
+    pub fn mismatch(reason: impl Into<String>) -> Self {
         Self::new(Outcome::Mismatch, reason, true)
     }
     fn failed() -> Self {
@@ -155,7 +164,7 @@ impl ResultInfo {
             true,
         )
     }
-    fn unverified(reason: impl Into<String>) -> Self {
+    pub fn unverified(reason: impl Into<String>) -> Self {
         Self::new(Outcome::Unverified, reason, false)
     }
     fn verified(&self) -> bool {
@@ -202,17 +211,54 @@ impl Engine {
     }
 
     fn run(&mut self, request: Request, fresh: Registers) -> Report {
-        let mut batch = Batch {
+        Batch {
             engine: self,
             live: fresh,
-        };
+            device: None,
+        }
+        .dispatch(request)
+    }
+}
+
+/// Commands whose effects cannot always be read from a hardware register.
+pub enum Command<'a> {
+    OsMode(&'a str),
+    Behavior(&'a str),
+    Prochot(u32),
+    Animation(u8, u8),
+}
+
+pub trait Device {
+    fn commit(&mut self, live: &Registers, writes: &[(String, Value)]) -> ResultInfo;
+    fn once(&mut self, command: Command<'_>) -> ResultInfo;
+}
+
+/// Device adapters recheck volatile bounds at the point of use. Firmware
+/// changes need their own reboot checkpoint and never enter a settings batch.
+pub fn execute_device(request: Request, fresh: Registers, device: &mut dyn Device) -> Report {
+    if matches!(request, Request::GpuMode { .. } | Request::Restart) {
+        return Report::firmware(
+            "Manual",
+            ResultInfo::invalid("Use the firmware transaction"),
+        );
+    }
+    Batch {
+        engine: &mut Engine::default(),
+        live: fresh,
+        device: Some(device),
+    }
+    .dispatch(request)
+}
+
+impl Batch<'_> {
+    fn dispatch(mut self, request: Request) -> Report {
         match request {
-            Request::GpuMode { from, to } => batch.transition(from, to),
-            Request::Restart => batch.restart(),
+            Request::GpuMode { from, to } => self.transition(from, to),
+            Request::Restart => self.restart(),
             Request::Panel(on) => {
                 let value = if on { "On" } else { "Off" };
-                let result = if matches!(batch.number("asus.panel_od"), Some(0.0 | 1.0)) {
-                    batch.commit(
+                let result = if matches!(self.number("asus.panel_od"), Some(0.0 | 1.0)) {
+                    self.commit(
                         vec![("asus.panel_od".into(), Value::Number(u8::from(on).into()))],
                         "Panel Overdrive read back",
                     )
@@ -226,7 +272,10 @@ impl Engine {
                 // from a profile name or the independently sampled fan table.
                 let result = if matches!(value.as_str(), "power-saver" | "balanced" | "performance")
                 {
-                    batch.write_only("Manual OS power mode sent · untracked")
+                    self.write_only(
+                        Command::OsMode(&value),
+                        "Manual OS power mode sent · untracked",
+                    )
                 } else {
                     ResultInfo::invalid("Unknown OS power mode")
                 };
@@ -235,7 +284,7 @@ impl Engine {
                 report
             }
             Request::Apply(items) | Request::Profile(items) | Request::Retry(items) => {
-                batch.settings(items)
+                self.settings(items)
             }
         }
     }
@@ -244,6 +293,7 @@ impl Engine {
 struct Batch<'a> {
     engine: &'a mut Engine,
     live: Registers,
+    device: Option<&'a mut dyn Device>,
 }
 
 impl Batch<'_> {
@@ -260,7 +310,12 @@ impl Batch<'_> {
         }
     }
 
-    fn write_only(&mut self, reason: &str) -> ResultInfo {
+    fn write_only(&mut self, command: Command<'_>, reason: &str) -> ResultInfo {
+        if let Some(device) = self.device.as_deref_mut() {
+            let mut r = device.once(command);
+            r.retryable = false;
+            return r;
+        }
         let mut result = match self.engine.fault.take() {
             Some(Fault::Fail) => ResultInfo::failed(),
             Some(Fault::Unavailable) => ResultInfo::blocked("Simulated device unavailable"),
@@ -274,6 +329,13 @@ impl Batch<'_> {
     /// One simulated transaction. Commit the ordered writes to the bank,
     /// then inspect the resulting registers, independently of the draft.
     fn commit(&mut self, writes: Vec<(String, Value)>, reason: impl Into<String>) -> ResultInfo {
+        if let Some(device) = self.device.as_deref_mut() {
+            let result = device.commit(&self.live, &writes);
+            if result.verified() {
+                self.live.extend(writes);
+            }
+            return result;
+        }
         let fault = self.engine.fault.take();
         match fault {
             Some(Fault::Fail) => return ResultInfo::failed(),

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>OmaAsus</vendor>
+  <action id="com.omaasus.helper.control">
+    <description>Adjust FA617NT cooling, processor, graphics, lighting and power settings</description>
+    <message>Authentication is required to change hardware tuning</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="com.omaasus.helper.processor-smt">
+    <description>Set SMT on or off for an explicit Processor edit</description>
+    <message>Only the active local session can change SMT directly</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="com.omaasus.helper.advanced">
+    <description>Switch ASUS GPU Mode or apply saved SMT settings</description>
+    <message>Authentication is required for advanced hardware control</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

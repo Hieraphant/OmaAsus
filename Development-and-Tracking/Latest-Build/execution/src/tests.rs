@@ -420,13 +420,13 @@ fn firmware_mismatch_stops_before_disabling_rx_and_changed_start_requires_confir
     e.inject(Fault::Mismatch);
     let r = e.run(Request::Restart, live.clone());
     assert_eq!(r.items[0].outcome, Mismatch);
-    assert_eq!(r.retry(None), Some(req.clone()));
+    assert!(r.retry(None).is_none());
     assert!(e.pending().is_none());
     assert!(e.overlay().is_empty());
     e.run(req, live.clone());
     e.inject(Fault::Unavailable);
     let r = e.run(Request::Restart, live.clone());
-    assert_eq!(r.retry(None), Some(Request::Restart));
+    assert!(r.retry(None).is_none());
     assert!(e.pending().is_some());
     let r = e.run(Request::Restart, live);
     assert_eq!(r.items[0].outcome, Applied);
@@ -438,6 +438,7 @@ fn changed_table_aborts_staged_fan_activation() {
     let mut e = Engine::default();
     let mut b = Batch {
         engine: &mut e,
+        device: None,
         live: sample(),
     };
     let r = b.commit_fan(

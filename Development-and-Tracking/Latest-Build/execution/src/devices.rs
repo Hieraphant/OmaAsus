@@ -268,7 +268,10 @@ impl Batch<'_> {
         if fields.iter().any(|(key, _)| self.number(key).is_none()) {
             // The firmware command can be write-only. Do not fabricate a
             // confirmed effect or speed from the requested packet.
-            return self.write_only(&format!("{reason} · no readback"));
+            return self.write_only(
+                Command::Animation(e as u8, s as u8),
+                &format!("{reason} · no readback"),
+            );
         }
         // Capture the initial firmware packet before the first temporary
         // command. A restart can restore it even between platform polls.

@@ -345,7 +345,7 @@ fn helper(v: &View<'_>) -> Tile {
     ]
     .spacing(8);
     if v.expanded(key) {
-        list=list.push(note("Run OmaAsus as your signed-in user. Follow INSTALL.md to install the helper and its matching policy, bus and service files. Reload the system manager and D-Bus as described there, then select Re-check. The bus status only reports whether the service owns its name."));
+        list=list.push(note("Run OmaAsus as your signed-in user. The helper, system bus and permission files are documented in hardware/README.md. Re-check shows installation and bus status. Physical execution is disabled in this build."));
         for key in v.store.keys().filter(|k| k.starts_with("system.files.")) {
             let field = v.reading(key).unwrap().field;
             list = list
