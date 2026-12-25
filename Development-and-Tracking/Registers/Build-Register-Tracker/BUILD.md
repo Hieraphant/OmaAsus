@@ -1,5 +1,7 @@
 # FA617NT build register
 
+[H003](#h003--firmware-readback-and-reusable-telemetry--2026-12-25) is the current read-only baseline. Earlier objectives record their original requirements and test results.
+
 ## H001 · Application harness · 2026-12-18
 
 **Harness verified in isolation.** Ground-Master owns production source. The common parent is
@@ -87,13 +89,13 @@ It does not authorize hardware changes or certify live hardware compatibility.
 
 ### Collection and distribution
 
-The [coordinator](../../Latest-Build/src/telemetry/worker.rs) owns one acquisition clock
+The [coordinator](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/worker.rs) owns one acquisition clock
 for the session. A job already running is never queued a second time.
 The native worker, RyzenAdj process and bus probes complete independently.
-Each poll shares a [cache](../../Latest-Build/src/telemetry/scan.rs) of
+Each poll shares a [cache](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/scan.rs) of
 directory listings, readings and errors. Paths through hwmon class links
 and shared CPU policies resolve to the same data file. Redraws, navigation
-and additional windows only read the [store](../../Latest-Build/src/telemetry/mod.rs).
+and additional windows only read the [store](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/mod.rs).
 A bounded Tokio watch channel publishes the newest snapshot. The Iced
 repaint timer cannot start or delay a sensor read.
 
@@ -103,7 +105,7 @@ repaint timer cannot start or delay a sensor read.
 | 1–5 Hz, initially 2 Hz | CPU counters and clocks, package estimate, temperatures, GPU runtime and live sensors, RX cap and both bounds, fan RPM |
 | 3 seconds with a visible consumer, 15 seconds otherwise | RyzenAdj, processor settings, GPU details, ASUS curves, platform and keyboard, inventory and service status. Demand is combined across the main and Quick selections. |
 
-The [page mappings](../../Latest-Build/src/telemetry/routes.rs) refer to
+The [page mappings](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/routes.rs) refer to
 the same fields in both windows. **Sources** shows paths, error details
 and sample ages. Every field carries its source and its group's sample
 time. A failed value is unavailable, zero remains a valid measurement,
@@ -116,11 +118,11 @@ per tracked signal with gaps for failed samples.
 | --- | --- | --- |
 | win01 · Dashboard | CPU Tctl, 680M edge and RX edge histories, CPU and RX load and MHz, THM core, both STT skin temperatures, native package, APU PPT, RX draw, PPT fast, sustained limit, both fan RPM and observed peaks, drive, memory and board sensors | RAPL energy deltas with counter wrap support. The fallback uses labeled 680M PPT average or input. No CPU-only, iGPU-only or combined watts are inferred. |
 | win02 · Processor | Identity, topology, online threads, AMD P-state, driver, governor and EPP choices and current values, global and per-CPU boost, SMT, frequency floors, ceilings and hardware bounds, preferred ranking, load, MHz and Tctl | Each online logical CPU is sampled independently. Counter deltas need two valid observations. |
-| win03 within Processor | [RyzenAdj](../../Latest-Build/src/telemetry/apu.rs) supplies 11 LIMIT/VALUE pairs for STAPM, PPT fast, slow and APU, THM core, both STT sensors, VDD and SoC TDC and EDC. Family, versions and the shared sample age accompany the report. | A single info and dump invocation has a 2.5 second timeout. The two time constants accept named fields or verified Rembrandt 450005 offsets. STT_MIN_LIMIT needs a readable, matching kernel PMF source. SMN mailbox writes are excluded. PROCHOT and behavior commands have no verified readback. |
-| win04 · Graphics | [Per-PCI readers](../../Latest-Build/src/telemetry/gpu.rs) for identity, runtime, performance mode, utilization, VRAM, GTT, PCIe, D3cold, six DPM tables each, 680M voltage table and boot VGA, measured clocks, voltages, temperature channels and RX thresholds, memory vendor, SmartShift and power | 680M at 0000:78:00.0 and RX at 0000:03:00.0. Sleeping devices keep their identities. Current, default, minimum and maximum RX caps are independent direct reads. No inferred range or cached limits on failure. Preserve the raw −273150 hysteresis marker. |
+| win03 within Processor | [RyzenAdj](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/apu.rs) supplies 11 LIMIT/VALUE pairs for STAPM, PPT fast, slow and APU, THM core, both STT sensors, VDD and SoC TDC and EDC. Family, versions and the shared sample age accompany the report. | A single info and dump invocation has a 2.5 second timeout. The two time constants accept named fields or verified Rembrandt 450005 offsets. STT_MIN_LIMIT needs a readable, matching kernel PMF source. SMN mailbox writes are excluded. PROCHOT and behavior commands have no verified readback. |
+| win04 · Graphics | [Per-PCI readers](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/gpu.rs) for identity, runtime, performance mode, utilization, VRAM, GTT, PCIe, D3cold, six DPM tables each, 680M voltage table and boot VGA, measured clocks, voltages, temperature channels and RX thresholds, memory vendor, SmartShift and power | 680M at 0000:78:00.0 and RX at 0000:03:00.0. Sleeping devices keep their identities. Current, default, minimum and maximum RX caps are independent direct reads. No inferred range or cached limits on failure. Preserve the raw −273150 hysteresis marker. |
 | win05 · Cooling | ASUS labeled CPU and GPU tachometers in either mode, current firmware table, each mode and eight temperature and duty pairs per fan | Raw PWM 0–255 maps to 0–100%. No invisible floor. Peaks are session observations. |
-| win09 and win06 · ASUS | [Platform](../../Latest-Build/src/telemetry/asus.rs) startup MUX, live eDP status, enabled state and DPMS on both PCI devices, panel owner, dGPU disable state, RX runtime, panel overdrive, keyboard brightness, maximum, effect, speed and persistence | Ambiguous or incomplete display evidence stays unknown. No SAG inference. A write-only effect has no readback. No switching or tuning. |
-| win10 · Settings | [Inventory](../../Latest-Build/src/telemetry/inventory.rs) for model, board, BIOS, CPU, GPUs, sensors, fans, keyboard, power supplies, battery and charge threshold, kernel, config path, helper files, helper bus name, power profiles service availability and shared rate | Check bus ownership without activating a service. This does not establish authorization. No OS power mode tracking, resume actions or profile persistence. |
+| win09 and win06 · ASUS | [Platform](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/asus.rs) startup MUX, live eDP status, enabled state and DPMS on both PCI devices, panel owner, dGPU disable state, RX runtime, panel overdrive, keyboard brightness, maximum, effect, speed and persistence | Ambiguous or incomplete display evidence stays unknown. No SAG inference. A write-only effect has no readback. No switching or tuning. |
+| win10 · Settings | [Inventory](https://github.com/Hieraphant/OmaAsus/blob/c6345b3e6feb7050b0400dde562c74e05a38f4c6/Development-and-Tracking/Latest-Build/src/telemetry/inventory.rs) for model, board, BIOS, CPU, GPUs, sensors, fans, keyboard, power supplies, battery and charge threshold, kernel, config path, helper files, helper bus name, power profiles service availability and shared rate | Check bus ownership without activating a service. This does not establish authorization. No OS power mode tracking, resume actions or profile persistence. |
 | win11 · Quick | Compact Dashboard uses the shared measurements plus RX cap and bounds and keyboard brightness. The other five tabs use their main-window projections. | No separate timer, sensor collection or hardware actions. |
 | shared-08eead00, shared-12d43ab2, shared-3ff6c3a4 | One source per poll, separate update groups, stable identities, source errors, sample ages and per-channel history | Independent windows and profile selections never create hardware writes. Apply, Retry and permission handling belong to later work. |
 
@@ -156,3 +158,67 @@ The verified debug binary had SHA-256
 No hardware access, privileged installation or release was performed.
 Physical FA617NT readings, installed RyzenAdj output, system bus ownership
 and native Wayland behavior await on-device verification.
+
+## H003 · Firmware readback and reusable telemetry · 2026-12-25
+
+**Complete for read-only application development.** Ground-Master source commit
+[70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e](https://github.com/Hieraphant/OmaAsus/commit/70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e).
+The [standalone telemetry crate](https://github.com/Hieraphant/OmaAsus/tree/70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e/Development-and-Tracking/Latest-Build/telemetry)
+is in `Development-and-Tracking/Latest-Build/telemetry/`. Its public entry point is
+[lib.rs](../../Latest-Build/telemetry/src/lib.rs). The [workspace README](../../Latest-Build/README.md)
+includes build instructions and a headless consumer example.
+
+The [100-item checklist](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html),
+[hardware paths](../../../Verified-Hardware-and-Checklist/Hardware-Paths) and
+[installation baseline](../../../Install-Build-Directions/Installed-Software.md)
+were refreshed from [c6345b3](https://github.com/Hieraphant/OmaAsus/commit/c6345b3e6feb7050b0400dde562c74e05a38f4c6).
+The local interactive preview matched Git blob `e2296160f03c7350550e8b2e6d6b6883ca0d60bd`.
+H003 supersedes the earlier graphics and ASUS requirements in H001 and H002.
+Those entries describe the builds at that time.
+
+### Implementation coverage
+
+| Checklist area | H003 result |
+| --- | --- |
+| ASUS and Quick · win09-76f42be2, win09-a32fbd6d, win09-9f6bbf1d | One GPU Mode indicator reads `dgpu_disable` and `gpu_mux_mode` together on each platform poll. Integrated (1, 1), Hybrid (0, 1), Ultimate (0, 0). Missing, invalid or stale pairs select no mode. The next valid poll recovers without restarting the application. Panel Overdrive has its own reading. |
+| Smart Access Graphics | Read byte 4 of the unique `AsusAmdAaSag-*` efivar after the attribute header. 0 means Off and 1 means On. Missing, ambiguous, short and invalid reads show Unknown. This BIOS indicator never affects mode or GPU access. |
+| Transition sequencing · win09-f4cc786f, win09-9a774a05, win09-f50affe0 | The pure transition planner changes one field per step and routes Integrated ↔ Ultimate through Hybrid. A MUX change requires restart and fresh readback. Missing or mismatched confirmation stops the plan. The UI reports restart requirements. No apply, restart or firmware write is performed. |
+| Keyboard · win06 | Read brightness and the reported maximum independently, check the current level against that maximum and decode available effect, speed and persistence. Quick Dashboard receives both levels. |
+| Graphics · win04 | Removed boot VGA, display connector polling, inferred panel ownership and associated controls and checks. PCI identities, runtime availability, measured clocks and DPM tables remain independent. A contradictory RX sensor label invalidates draw only. Direct cap bounds remain separate on every active sample. Graphics refresh includes both adapters and never requests platform data. |
+| Processor · win02 and win03 | All eleven RyzenAdj pairs and the two supported timing fields remain shared. The owner verified STT_MIN_LIMIT on this FA617NT. H003 checks the exact four-byte PM table version for kernel PMF readback and converts mW to W. No mailbox writes. The installed RyzenAdj path follows the installation baseline. |
+| Dashboard, Cooling, Settings · win01, win05, win10 | Retained independent CPU, APU and GPU values, fan channels, curves, current table and source ages. Settings distinguishes both GPU performance levels and only requests relevant device modes. No OS power mode tracking. |
+| Quick and shared · win11, shared-08eead00, shared-12d43ab2, shared-3ff6c3a4 | Both windows use the same [projections](../../Latest-Build/telemetry/src/routes.rs). One [feed](../../Latest-Build/telemetry/src/worker.rs) serves snapshots and subscriptions. The shared cache includes binary and text reads, aliases and errors. Refresh requests join the next native poll, including after a busy lane. |
+
+The standalone crate depends only on Tokio and zbus. Iced and ksni stay in
+the desktop application. The workspace lockfile adds one local package and
+retains all 299 registry packages with unchanged versions and checksums.
+The native schedule remains 1–5 Hz, initially 2 Hz. Detail sources run every
+3 seconds with a visible consumer or every 15 seconds otherwise. An ASUS
+refresh and a Graphics refresh can share one tick without adding a timer.
+
+### Verification
+
+Building-grounds performed compilation in a local worktree.
+Testing-Ground ran the resulting binaries from its own worktree.
+Only the Ground-Master source and this register were published.
+
+| Check | Result |
+| --- | --- |
+| Build | Rust 1.92.0, offline. Formatting, standalone library build, workspace debug build and test compilation passed. All 25 files matched Ground-Master byte for byte. The independent consumer compiled without Iced, ksni or a window system. |
+| Unit tests | 36 telemetry and 10 desktop tests passed. No failures or ignored tests. The CLI help smoke test passed. |
+| Consumer coverage | 16 of 16 scenarios passed. Every one of the 213 distinct fixture fields reached at least one consumer. Dashboard received 18 fields in the main window and 23 in Quick. Both windows received 68 on Processor, 78 on Graphics, 37 on Cooling, 8 on ASUS and 39 on Settings. Counts depend on the devices and channels in the fixture. |
+| Shared acquisition | 51 native samples, 22 platform polls and 19 RyzenAdj fixture reports. Counts including the initial sample were 5 in 4.015 s at 1 Hz, 13 in 6.012 s at 2 Hz and 17 in 3.211 s at 5 Hz. Two bursts of 100 refresh requests produced two additional platform polls. |
+| Sensor integrity | 4,706 file opens across the 16 scenarios, zero write events and zero reads of removed routing sources or the SMN mailbox. The initial run found one sensor-name read via a class alias on a suspended RX. The corrected cache checks runtime status before opening that alias. The final run opened only the suspended adapter’s runtime status. A missing cap maximum stayed unavailable. |
+| GPU Mode and SAG | All three valid modes, the invalid pair, incomplete pairs and changing readbacks passed. SAG on, off, absent, ambiguous, short and invalid inputs remained independent of GPU Mode. |
+| Iced | 60 of 60 offscreen tab clicks and renders passed across Hybrid and invalid GPU Mode fixtures. Main ran at 1100×700 and 760×420. Quick ran at 460×510, 360×300 and 640×1040. Both runs preserved all 188 fixture files. An invalid pair left all three modes unselected with SAG still On. |
+| Interactive checklist | 12 of 12 directed GPU Mode transitions passed across ASUS and Quick. Also checked restart indications, read-only SAG, Panel Overdrive, keyboard controls, independent GPU tuning, shared state and a 390 px viewport. No network requests. |
+
+The debug executable had SHA-256
+`d9ea63631f05b9885217f442e48d1f85bbc8a6962b7bd791ceb1c4b95db6016a`.
+
+The browser checks exercised the HTML preview. The Rust checks used simulation
+and local fixtures. The sandbox denied the private X11 and D-Bus session,
+so native window management, tray integration and the live desktop bus were
+not reverified in H003. The physical FA617NT, installed RyzenAdj and native
+Wayland remain outside this run. No privileged operation, hardware write,
+release build or promotion took place.
