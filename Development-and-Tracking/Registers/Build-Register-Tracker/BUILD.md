@@ -1,6 +1,6 @@
 # FA617NT build register
 
-[H003](#h003--firmware-readback-and-reusable-telemetry--2026-12-25) is the current read-only baseline. Earlier objectives record their original requirements and test results.
+[H004](#h004--dashboard-and-quick--2026-12-25) is the current read-only baseline. Earlier objectives record their original requirements and test results.
 
 ## H001 · Application harness · 2026-12-18
 
@@ -222,3 +222,73 @@ so native window management, tray integration and the live desktop bus were
 not reverified in H003. The physical FA617NT, installed RyzenAdj and native
 Wayland remain outside this run. No privileged operation, hardware write,
 release build or promotion took place.
+
+## H004 · Dashboard and Quick · 2026-12-25
+
+**Complete for the read-only Dashboard and Quick Dashboard.** Tested
+Ground-Master source [9df78f0f8d7fa6498f2ba569af4ff7c8eb80c190](https://github.com/Hieraphant/OmaAsus/commit/9df78f0f8d7fa6498f2ba569af4ff7c8eb80c190).
+The [Dashboard](../../Latest-Build/src/dashboard.rs) and
+[time-series plots](../../Latest-Build/src/dashboard/plot.rs) use the
+[H003 telemetry framework](../../Latest-Build/telemetry). The reference was
+[Checklist v3](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html)
+at blob `e2296160f03c7350550e8b2e6d6b6883ca0d60bd`.
+
+### Dashboard coverage
+
+| Checklist items | Read-only behavior |
+| --- | --- |
+| win01-6bc18003, win11-d4a87942 | Both surfaces highlight the same in-memory app profile. Helper status comes from the service name on the bus. The last apply area reports that no profile has been applied. Retry and profile application are disabled. |
+| win01-ba4a2340, win01-8b187d4e | CPU Tctl, Radeon 680M edge and RX 7700S edge share one temperature graph. CPU and RX load each have their own graph and MHz readout. A suspended adapter shows Sleeping. Gaps are local to each sensor. |
+| win01-a1ddca7a, win01-847ad5f2, win11-2f93c40f | Pair CPU core with the native package estimate, APU skin with PPT APU, and dGPU skin with RX draw. Show sustained limit and report age separately. Plot PPT fast once. No wattage arithmetic across overlapping sources. Direct RX cap readings remain in Quick's Sources. |
+| win01-9389ed21, win01-6333a162, win11-90833ce4 | CPU and GPU fan gauges each scale to their own observed peak. The main view labels both peaks. Preserve zero RPM as Stopped. List additional temperatures with their sensor labels. |
+| win01-7a2504a9, shared-08eead00, shared-12d43ab2 | One background feed owns acquisition, source ages and 120-point histories. Native and RyzenAdj traces use their respective timestamps. Hover to inspect a historical sample or a gap. Measurement details show sources, errors and the last good sample age when available. |
+| win11-88dbe843, win11-01231fb7, win11-ea20ad06, shared-6c5bc5ad | Quick has a close button, six wrapped tabs, scrollable content and an explicit transfer to the main window. Keyboard readback stays independent of manual OS mode. Both sets of controls are inactive. No OS mode tracking. |
+
+The application enables geometry directly on the existing Iced Tiny Skia
+renderer. This added only `euclid`, `lyon_geom` and `lyon_path` to the
+299 registry packages. The original versions and checksums are unchanged.
+The GUI-independent telemetry crate still has just Tokio and zbus. Changes
+there cover device status projections, synthetic inputs and regression tests.
+The polling schedule and hardware readers are unchanged.
+
+### Release build and independent checks
+
+| Check | Result |
+| --- | --- |
+| Building-grounds | All 27 workspace files matched Ground-Master byte for byte. Rust 1.92.0, `cargo fmt --all --check`, `cargo build --release --workspace --offline` and `cargo test --release --workspace --offline --no-run` passed. |
+| Testing-Ground | 37 telemetry and 13 application tests passed in the release profile. No failures or ignored tests. CLI help passed. |
+| Standalone consumer | All 16 fixture scenarios passed. All 213 fields had a consumer. Dashboard projected 21 fields and Quick Dashboard 26 on the full fixture. Checked 1, 2 and 5 Hz. The suspended RX exposed only its runtime status. |
+| Two-window acquisition | With both surfaces exercised, four additional filesystem scenarios produced 26 native samples, 7 RyzenAdj reports and 1,719 monitored opens. All 754 fixture files stayed unchanged. No extra samples or duplicate history entries on redraw, opening Quick, closing, reopening or expanding. |
+| Iced rendering | 185 offscreen captures across the simulated and fixture runs. 90 tab clicks, 3,492 probes of inactive controls and 11 history hovers. Checked the minimum, default and maximum Quick sizes and main window resizing. Tested missing values, measured zero, stale samples, suspended RX, gaps and recovery. |
+| History and fan scales | After 132 simulated native samples, each native series retained 120 points and PPT fast had 9. The matched pair at sample 125 showed fan fractions of 3100/3600 and 3600/4400. Pixel checks confirmed the gauges and all six graph traces in both views. |
+| Native desktop | Both KWin Wayland and X11 passed in separate offline QEMU TCG boots using the same release executable. Each retained one D-Bus owner through launch, CLI toggle, tray activation, closing the last window, tray restore and second launch. Visible window counts were 1 → 2 → 1 → 0 → 1 → 1. Quit terminated the process and released its bus name. |
+
+Release executable SHA-256
+`a59ea2e86dda7563094435769d86cdf3b6371fee885b4f80bf5e793d1ee7cac3`.
+The [offline desktop verification recipe](H004/Offline-Desktop.md) includes
+the package hashes, guest construction and lifecycle checks. Rebuilding
+from the verified cache reproduced both guest images byte for byte.
+
+### Screenshots
+
+Both captures below show the running release executable in the isolated
+KWin Wayland guest in simulation mode at 2 Hz. The numbers are synthetic.
+
+![Dashboard running on KWin Wayland](H004/Dashboard.png)
+
+![Quick above the running Dashboard](H004/Quick.png)
+
+The independent Iced renderer also captured the entire
+[main Dashboard](H004/Dashboard-full.png) and
+[expanded Quick Dashboard](H004/Quick-full.png) from the same simulated
+sample at 5 Hz. These are offscreen views.
+
+### Outstanding work
+
+- Physical FA617NT sensor behavior, installed RyzenAdj and live helper access still need on-device verification. The desktop tests used a private StatusNotifier watcher. Testing the panel icon in a full Plasma session remains open.
+- Hardware application, pending requests, per-setting outcomes, retry, saved profiles, manual OS mode and keyboard writes await the execution framework. The tray selection changes only in-memory state.
+- The five remaining full pages and their Quick views retain the previous readback interface pending their respective UI objectives.
+
+Only source and documentation with verification images were published to
+Ground-Master. No device settings, privileged host operations, release
+artifacts or promotions were part of H004.
