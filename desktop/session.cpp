@@ -15,81 +15,146 @@
 #include <QVBoxLayout>
 #include <utility>
 
-Session::Session(QObject *parent) : QObject(parent)
+#include <QFile>
+#include <cmath>
+
+Session::Session(bool live, const QString &fixture)
+    : m_feed(feed_open(live, fixture.isNull() ? nullptr : QFile::encodeName(fixture).constData()),
+             feed_close),
+      m_sourceName(live ? "Read-only" : fixture.isNull() ? "Simulation" : "Fixture")
 {
-    m_clock.start();
-    // Seed the graph from the same deterministic stream for a useful first frame.
-    for (int i = -59; i < 0; ++i) {
-        const auto point = sim_sample(30000 + i * 500);
-        m_history.append(QVariantMap{{"cpu", point.cpu_c}, {"igpu", point.igpu_c},
-                                    {"dgpu", point.dgpu_c}, {"ms", i * 500}});
+    // The display timer only observes snapshots. The worker keeps sampling
+    // while the Qt thread is busy or both windows are hidden.
+    m_display.setInterval(100);
+    connect(&m_display, &QTimer::timeout, this, &Session::present);
+}
+
+Session::~Session()
+{
+    // Engine teardown hides its windows one by one. A visibility change
+    // must never query a sibling that the engine has already destroyed.
+    m_display.stop();
+    for (auto *window : {m_main, m_quick}) {
+        if (window)
+            disconnect(window, nullptr, this, nullptr);
     }
-    tick();
-    connect(&m_timer, &QTimer::timeout, this, &Session::tick);
-    m_timer.setTimerType(Qt::PreciseTimer);
-    m_timer.start(m_settings.interval_ms);
 }
 
-void Session::tick()
+void Session::syncDemand()
 {
-    const auto ms = m_clock.elapsed();
-    const auto s = sim_sample(30000 + ms);
-    publish(ms, {
-        {"cpu", s.cpu_c}, {"igpu", s.igpu_c}, {"dgpu", s.dgpu_c},
-        {"cpuLoad", s.cpu_load}, {"rxLoad", s.dgpu_load},
-        {"cpuRpm", s.cpu_rpm}, {"gpuRpm", s.gpu_rpm},
-        {"packageW", s.package_w}, {"rxW", s.dgpu_w}
-    });
-}
-
-void Session::publish(qint64 ms, QVariantMap fresh, const QStringList &stale,
-                      const QString &error)
-{
-    if (!m_current.isEmpty() && ms <= m_current.value("ms").toLongLong())
+    if (!m_feed || !m_main || !m_quick)
         return;
-    for (const auto &key : stale)
-        fresh.remove(key);
-    // A stale value keeps its original time, even across repeated failures.
-    QVariantMap times;
-    const auto previous = m_current.value("times").toMap();
-    for (auto it = fresh.cbegin(); it != fresh.cend(); ++it)
-        times.insert(it.key(), ms);
-    const bool hasSample = !fresh.isEmpty();
-    fresh.insert("ms", ms);
-    if (hasSample) {
-        if (m_history.size() >= 60)
-            m_history.removeFirst();
-        m_history.append(fresh);
+    auto page = [](QQuickWindow *window) {
+        return window->isVisible() && window->visibility() != QWindow::Minimized
+            ? window->property("page").toInt() : -1;
+    };
+    const int main = page(m_main), quick = page(m_quick);
+    feed_demand(m_feed.get(), main, quick, rate());
+    if (main < 0 && quick < 0) {
+        m_display.stop();
+    } else if (!m_display.isActive()) {
+        m_display.start();
+        present();
     }
-    for (const auto &key : stale) {
-        if (previous.contains(key)) {
-            fresh.insert(key, m_current.value(key));
-            times.insert(key, previous.value(key));
+}
+
+namespace {
+QString string(TextView value)
+{
+    return QString::fromUtf8(value.data, qsizetype(value.size));
+}
+
+// Copy the borrowed data completely before notifying either window. Routes
+// have their own signal so value changes leave delegates and focus intact.
+struct Frame {
+    QVariantMap readings, routes, traces;
+
+    static void field(void *context, const FieldView *f)
+    {
+        QVariantMap reading{
+            {"label", string(f->label)}, {"unit", string(f->unit)},
+            {"source", string(f->source)}, {"error", string(f->error)},
+            {"stale", f->stale}, {"age", qint64(f->ageMs)},
+            {"lastGood", qint64(f->lastGoodMs)}
+        };
+        if (std::isfinite(f->number))
+            reading["value"] = f->number;
+        else if (f->text.size)
+            reading["value"] = string(f->text);
+        if (std::isfinite(f->peak))
+            reading["peak"] = f->peak;
+        static_cast<Frame *>(context)->readings.insert(string(f->key), reading);
+    }
+
+    static void section(void *context, int page, bool quick, TextView name,
+                        const TextView *keys, size_t count)
+    {
+        auto &routes = static_cast<Frame *>(context)->routes;
+        const auto id = quick ? QStringLiteral("quick") : QString::number(page);
+        auto groups = routes.value(id).toList();
+        QStringList ids;
+        for (size_t i = 0; i < count; ++i)
+            ids.append(string(keys[i]));
+        groups.append(QVariantMap{{"name", string(name)}, {"keys", ids}});
+        routes.insert(id, groups);
+    }
+
+    static void trace(void *context, TextView key, const PointView *points, size_t count)
+    {
+        QVariantList series;
+        series.reserve(qsizetype(count));
+        for (size_t i = 0; i < count; ++i) {
+            QVariantMap point{{"ms", qint64(points[i].ms)}};
+            if (std::isfinite(points[i].value))
+                point["value"] = points[i].value;
+            series.append(point);
         }
+        static_cast<Frame *>(context)->traces.insert(string(key), series);
     }
-    fresh.insert("times", times);
-    fresh.insert("stale", stale);
-    fresh.insert("error", error);
-    m_current = std::move(fresh);
+};
+} // namespace
+
+void Session::present()
+{
+    Frame frame;
+    const Visitor visitor{&frame, Frame::field, Frame::section, Frame::trace};
+    SnapshotInfo info{};
+    if (!feed_visit(m_feed.get(), &visitor, &info))
+        return;
+    const bool replaced = info.revision != m_report.value("revision").toULongLong();
+    const bool reroute = replaced && frame.routes != m_routes;
+    const bool redraw = replaced && frame.traces != m_traces;
+    m_readings = std::move(frame.readings);
+    m_report = {{"revision", qulonglong(info.revision)}, {"sample", qulonglong(info.nativeSample)},
+                {"now", qint64(info.nowMs)}, {"apuAge", qint64(info.apuAgeMs)},
+                {"apuStale", info.apuStale}};
+    if (reroute)
+        m_routes = std::move(frame.routes);
+    if (redraw)
+        m_traces = std::move(frame.traces);
+    if (reroute)
+        emit routesChanged();
+    if (redraw)
+        emit tracesChanged();
     emit sampled();
 }
 
 void Session::setRate(int v)
 {
-    const auto next = sim_settings(v, brightness(), profile());
-    if (next.hz == rate())
+    const int next = (v >= 1 && v <= 5) ? v : 2;
+    if (next == m_rate)
         return;
-    m_settings = next;
-    m_timer.start(m_settings.interval_ms);
+    m_rate = next;
+    syncDemand();
     emit settingsChanged();
 }
 
 void Session::setBrightness(int v)
 {
-    const auto next = sim_settings(rate(), v, profile());
-    if (next.brightness == brightness())
+    const int next = qBound(0, v, 3);
+    if (next == m_brightness)
         return;
-    m_settings = next;
+    m_brightness = next;
     emit settingsChanged();
 }
 
@@ -97,12 +162,16 @@ void Session::setProfile(int v)
 {
     if (v < 0 || v >= profiles().size() || v == profile())
         return;
-    m_settings = sim_settings(rate(), brightness(), v);
+    m_profile = v;
     emit settingsChanged();
 }
 
 bool Session::load()
 {
+    if (!m_feed) {
+        qCritical() << "Could not start telemetry. Check the requested source.";
+        return false;
+    }
     m_canBind = Plasma::supportsShortcut();
     m_toggle.setParent(this);
     m_toggle.setObjectName("toggle-quick");
@@ -126,6 +195,11 @@ bool Session::load()
     if (!m_main || !m_quick)
         return false;
 
+    for (auto *window : {m_main, m_quick}) {
+        connect(window, &QWindow::visibilityChanged, this, &Session::syncDemand);
+        connect(window, SIGNAL(pageChanged()), this, SLOT(syncDemand()));
+    }
+    syncDemand();
     connect(this, &Session::layoutChanged, this, &Session::fitQuick);
     connect(m_quick, &QWindow::screenChanged, this, &Session::fitQuick);
     auto observe = [this](QScreen *screen) {
@@ -182,7 +256,7 @@ void Session::configureTray()
     m_menu.addSeparator();
     m_menu.addAction("Quit OmaAsus Qt", this, &Session::quit);
     m_tray.setContextMenu(&m_menu);
-    m_tray.setToolTip("OmaAsus Qt · Simulation");
+    m_tray.setToolTip("OmaAsus Qt · " + sourceName());
     m_tray.setIcon(QApplication::windowIcon());
     connect(&m_tray, &QSystemTrayIcon::activated, this, &Session::activateTray);
     refreshTray();

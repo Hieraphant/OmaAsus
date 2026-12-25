@@ -1,8 +1,13 @@
 [package]
-name = "fa617_sim"
+name = "omaasus-qt"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.88"
 publish = false
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+fa617nt-telemetry = { git = "https://github.com/Hieraphant/OmaAsus.git", rev = "70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e" }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }

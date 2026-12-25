@@ -1,8 +1,8 @@
 #pragma once
 
-#include "simulation.h"
+#include "telemetry.h"
 #include <QAction>
-#include <QElapsedTimer>
+#include <memory>
 #include <QMenu>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -11,12 +11,15 @@
 
 class QQuickWindow;
 
-// The only owner of sampling, profiles, shortcut and window lifecycle.
+// Both windows share the Rust feed, profiles, shortcut and window lifecycle.
 // QML page selection stays local to each window.
 class Session final : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantMap sample READ sample NOTIFY sampled)
-    Q_PROPERTY(QVariantList history READ history NOTIFY sampled)
+    Q_PROPERTY(QVariantMap readings READ readings NOTIFY sampled)
+    Q_PROPERTY(QVariantMap report READ report NOTIFY sampled)
+    Q_PROPERTY(QVariantMap traces READ traces NOTIFY tracesChanged)
+    Q_PROPERTY(QVariantMap routes READ routes NOTIFY routesChanged)
+    Q_PROPERTY(QString sourceName READ sourceName CONSTANT)
     Q_PROPERTY(int rate READ rate WRITE setRate NOTIFY settingsChanged)
     Q_PROPERTY(int profile READ profile WRITE setProfile NOTIFY settingsChanged)
     Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY settingsChanged)
@@ -32,19 +35,19 @@ class Session final : public QObject {
     Q_PROPERTY(bool trayAvailable READ trayAvailable NOTIFY trayChanged)
 
 public:
-    explicit Session(QObject *parent = nullptr);
+    explicit Session(bool live = false, const QString &fixture = {});
+    ~Session() override;
     bool load();
     QQuickWindow *mainWindow() const { return m_main; }
     QQuickWindow *quickWindow() const { return m_quick; }
-    QVariantMap sample() const { return m_current; }
-    // One frame for both windows. Missing fields are unavailable. A missed
-    // refresh can retain a named value for display without graphing it again.
-    void publish(qint64 ms, QVariantMap fresh, const QStringList &stale = {},
-                 const QString &error = {});
-    QVariantList history() const { return m_history; }
-    int rate() const { return m_settings.hz; }
-    int profile() const { return m_settings.profile; }
-    int brightness() const { return m_settings.brightness; }
+    QVariantMap readings() const { return m_readings; }
+    QVariantMap report() const { return m_report; }
+    QVariantMap traces() const { return m_traces; }
+    QVariantMap routes() const { return m_routes; }
+    QString sourceName() const { return m_sourceName; }
+    int rate() const { return m_rate; }
+    int profile() const { return m_profile; }
+    int brightness() const { return m_brightness; }
     void setRate(int value);
     void setProfile(int value);
     void setBrightness(int value);
@@ -64,6 +67,7 @@ public:
     bool shortcutAvailable() const { return m_canBind; }
     QString shortcut() const;
     bool trayAvailable() const { return m_hasTray; }
+    Q_INVOKABLE void refresh(int page) { feed_refresh(m_feed.get(), page); }
     Q_INVOKABLE void editShortcut();
     Q_INVOKABLE void expand(int page);
     Q_INVOKABLE void hideWindow(bool quick);
@@ -76,24 +80,29 @@ public slots:
 
 signals:
     void sampled();
+    void tracesChanged();
+    void routesChanged();
     void settingsChanged();
     void layoutChanged();
     void shortcutChanged();
     void trayChanged();
 
+private slots:
+    void syncDemand();
+
 private:
-    void tick();
+    void present();
     void updateLayout(int &target, int value);
     void fitQuick();
     void configureTray();
     void refreshTray();
 
-    SimSettings m_settings = sim_settings(2, 2, 1);
+    std::unique_ptr<FeedHandle, decltype(&feed_close)> m_feed;
+    const QString m_sourceName;
+    int m_rate = 2, m_profile = 1, m_brightness = 2;
     int m_edge = 2, m_width = 560, m_height = 1040, m_margin = 16, m_alpha = 97;
-    QElapsedTimer m_clock;
-    QTimer m_timer;
-    QVariantList m_history;
-    QVariantMap m_current;
+    QTimer m_display;
+    QVariantMap m_readings, m_report, m_traces, m_routes;
     QMenu m_menu;
     QSystemTrayIcon m_tray;
     QAction m_toggle;

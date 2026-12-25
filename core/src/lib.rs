@@ -1,102 +1,284 @@
-//! Synthetic telemetry for the Qt harness. Both windows consume the same sample.
+//! Borrow one complete framework snapshot on Qt's thread. No parsing, hardware
+//! access, scheduling, data merging or history accumulation lives in this ABI.
+use fa617nt_telemetry::{Demand, Feed, Mode, Page, Store, Value};
+use std::{
+    ffi::{CStr, c_char, c_void},
+    path::Path,
+    ptr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SimSettings {
-    pub hz: i32,
-    pub brightness: i32,
-    pub profile: i32,
-    pub interval_ms: i32,
+struct TextView {
+    data: *const u8,
+    size: usize,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SimSample {
-    pub cpu_c: i32,
-    pub igpu_c: i32,
-    pub dgpu_c: i32,
-    pub cpu_load: i32,
-    pub dgpu_load: i32,
-    pub cpu_rpm: i32,
-    pub gpu_rpm: i32,
-    pub package_w: i32,
-    pub dgpu_w: i32,
-}
-
-#[no_mangle]
-pub extern "C" fn sim_settings(hz: i32, brightness: i32, profile: i32) -> SimSettings {
-    let hz = if (1..=5).contains(&hz) { hz } else { 2 };
-    SimSettings {
-        hz,
-        brightness: brightness.clamp(0, 3),
-        profile: if (0..=2).contains(&profile) {
-            profile
-        } else {
-            0
-        },
-        interval_ms: 1000 / hz,
+impl From<&str> for TextView {
+    fn from(s: &str) -> Self {
+        Self {
+            data: s.as_ptr(),
+            size: s.len(),
+        }
     }
 }
 
-/// A repeating triangle, scaled to 0–100. Reducing time first keeps even
-/// the largest input timestamp safe to offset.
-fn wave(ms: u64, period: u64, offset: u64) -> i32 {
-    let phase = (ms % period + offset) % period;
-    (200 * phase.min(period - phase) / period) as i32
+#[repr(C)]
+struct FieldView {
+    key: TextView,
+    label: TextView,
+    unit: TextView,
+    source: TextView,
+    text: TextView,
+    error: TextView,
+    number: f64,
+    peak: f64,
+    age_ms: i64,
+    last_good_ms: i64,
+    stale: bool,
 }
 
-#[no_mangle]
-pub extern "C" fn sim_sample(elapsed_ms: u64) -> SimSample {
-    // Time drives the simulation so changing the sample rate never speeds it up.
-    let cpu = wave(elapsed_ms, 27_000, 6_000);
-    let rx = wave(elapsed_ms, 34_000, 3_000);
-    let burst = wave(elapsed_ms, 7_000, 2_000);
-    SimSample {
-        cpu_c: 42 + cpu / 4 + burst / 20,
-        igpu_c: 36 + cpu / 7,
-        dgpu_c: 40 + rx / 3,
-        cpu_load: 7 + cpu / 2 + burst / 4,
-        dgpu_load: 2 + rx * 4 / 5,
-        cpu_rpm: 2100 + cpu * 19,
-        gpu_rpm: 1800 + rx * 25,
-        package_w: 9 + cpu / 3 + burst / 10,
-        dgpu_w: 4 + rx * 9 / 10,
+#[repr(C)]
+struct PointView {
+    ms: i64,
+    value: f64,
+}
+
+#[repr(C)]
+struct Visitor {
+    context: *mut c_void,
+    field: extern "C" fn(*mut c_void, &FieldView),
+    section: extern "C" fn(*mut c_void, i32, bool, TextView, *const TextView, usize),
+    trace: extern "C" fn(*mut c_void, TextView, *const PointView, usize),
+}
+
+#[repr(C)]
+struct SnapshotInfo {
+    revision: u64,
+    native_sample: u64,
+    now_ms: i64,
+    apu_age_ms: i64,
+    apu_stale: bool,
+}
+
+struct FeedHandle {
+    feed: Feed,
+    demand: Demand,
+    start: Instant,
+    previous: Option<Arc<Store>>,
+    last_visit: Option<Instant>,
+    revision: u64,
+    // Dropped after the demand channel. One runtime per application, never per window.
+    _runtime: tokio::runtime::Runtime,
+}
+
+fn demand(main: i32, quick: i32, hz: i32) -> Demand {
+    let page = |index: i32| Page::ALL.get(index as usize).copied();
+    Demand {
+        main: page(main),
+        quick: page(quick),
+        hz: if (1..=5).contains(&hz) { hz as u8 } else { 2 },
     }
+}
+
+fn open(mode: Mode) -> Option<FeedHandle> {
+    let start = Instant::now();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .ok()?;
+    let mut feed = Feed::new(mode);
+    let demand = demand(-1, -1, 2);
+    runtime.spawn(feed.start(demand)?);
+    Some(FeedHandle {
+        feed,
+        demand,
+        start,
+        previous: None,
+        last_visit: None,
+        revision: 0,
+        _runtime: runtime,
+    })
+}
+
+// Qt supplies a null pointer or a NUL-terminated local path. An invalid fixture
+// must fail closed. It must never select the live or simulated backend.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn feed_open(live: bool, fixture: *const c_char) -> *mut FeedHandle {
+    let mode = if fixture.is_null() {
+        if live { Mode::Live } else { Mode::Simulation }
+    } else {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = unsafe { CStr::from_ptr(fixture) }.to_bytes();
+        let Ok(root) = Path::new(std::ffi::OsStr::from_bytes(raw)).canonicalize() else {
+            return ptr::null_mut();
+        };
+        if live || raw.is_empty() || !root.is_dir() || root.parent().is_none() {
+            return ptr::null_mut();
+        }
+        Mode::Fixture(root)
+    };
+    open(mode).map_or(ptr::null_mut(), |state| Box::into_raw(Box::new(state)))
+}
+
+// The unique owner calls this once, after the last visit.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn feed_close(state: *mut FeedHandle) {
+    if !state.is_null() {
+        drop(unsafe { Box::from_raw(state) });
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn feed_demand(state: &mut FeedHandle, main: i32, quick: i32, hz: i32) {
+    let next = demand(main, quick, hz);
+    if state.demand != next {
+        state.demand = next;
+        state.feed.update(next);
+        state.last_visit = None;
+    }
+}
+
+// A manual refresh only marks existing source groups due on the next
+// native scan. Both windows can request it without initiating extra polling.
+#[unsafe(no_mangle)]
+extern "C" fn feed_refresh(state: &FeedHandle, page: i32) {
+    match Page::ALL.get(page as usize) {
+        Some(Page::Asus) => state.feed.refresh_platform(),
+        Some(Page::Graphics) => state.feed.refresh_graphics(),
+        _ => {}
+    }
+}
+
+fn ms(interval: Duration) -> i64 {
+    interval.as_millis() as i64
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn feed_visit(
+    state: &mut FeedHandle,
+    visitor: &Visitor,
+    info: &mut SnapshotInfo,
+) -> bool {
+    let snapshot = state.feed.snapshot();
+    let now = Instant::now();
+    // Two groups can have the same acquisition time or native sequence.
+    // The published immutable store, not either timestamp, identifies a change.
+    let changed = state
+        .previous
+        .as_ref()
+        .is_none_or(|old| !Arc::ptr_eq(old, &snapshot));
+    if !changed
+        && state
+            .last_visit
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(500))
+    {
+        return false;
+    }
+    state.last_visit = Some(now);
+    if changed {
+        state.revision += 1;
+    }
+    let age = snapshot.apu_age(now, state.demand);
+    *info = SnapshotInfo {
+        revision: state.revision,
+        native_sample: snapshot.sample_number(),
+        now_ms: ms(now.duration_since(state.start)),
+        apu_age_ms: age.map_or(-1, |(d, _)| ms(d)),
+        apu_stale: age.is_some_and(|(_, stale)| stale),
+    };
+    let context = visitor.context;
+    for key in snapshot.keys() {
+        let Some(reading) = snapshot.reading(key, now, state.demand) else {
+            continue;
+        };
+        let field = reading.field;
+        let (number, text, error) = match &field.value {
+            Ok(Value::Number(n)) => (*n, "", ""),
+            Ok(Value::Text(s)) => (f64::NAN, s.as_str(), ""),
+            Err(e) => (f64::NAN, "", e.as_str()),
+        };
+        (visitor.field)(
+            context,
+            &FieldView {
+                key: key.into(),
+                label: field.label.as_str().into(),
+                unit: field.unit.as_str().into(),
+                source: field.source.as_str().into(),
+                text: text.into(),
+                error: error.into(),
+                number,
+                peak: snapshot.peak(key).unwrap_or(f64::NAN),
+                age_ms: ms(reading.age),
+                last_good_ms: reading.last_good_age.map_or(-1, ms),
+                stale: reading.stale,
+            },
+        );
+        if changed && let Some(points) = snapshot.trace(key) {
+            let points: Vec<_> = points
+                .iter()
+                .map(|p| PointView {
+                    ms: ms(p.at.saturating_duration_since(state.start)),
+                    value: p.value.unwrap_or(f64::NAN),
+                })
+                .collect();
+            (visitor.trace)(context, key.into(), points.as_ptr(), points.len());
+        }
+    }
+    if changed {
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            // Quick shares every device section. Only Dashboard has extra fields.
+            for &quick in if page == Page::Dashboard {
+                &[false, true][..]
+            } else {
+                &[false][..]
+            } {
+                for section in snapshot.sections(page, quick) {
+                    let keys: Vec<_> = section.keys.into_iter().map(TextView::from).collect();
+                    (visitor.section)(
+                        context,
+                        index as i32,
+                        quick,
+                        section.name.into(),
+                        keys.as_ptr(),
+                        keys.len(),
+                    );
+                }
+            }
+        }
+        state.previous = Some(snapshot);
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn valid_settings_are_independent() {
+    fn both_pages_and_the_shared_rate_are_independent() {
         for hz in 1..=5 {
-            for brightness in 0..=3 {
-                for profile in 0..=2 {
-                    let s = sim_settings(hz, brightness, profile);
-                    assert_eq!((s.hz, s.brightness, s.profile), (hz, brightness, profile));
-                    assert_eq!(s.interval_ms, [1000, 500, 333, 250, 200][hz as usize - 1]);
-                }
+            for (index, page) in Page::ALL.iter().enumerate() {
+                let d = demand(index as i32, 5 - index as i32, hz);
+                assert_eq!(d.main, Some(*page));
+                assert_eq!(d.quick, Some(Page::ALL[5 - index]));
+                assert_eq!(d.hz, hz as u8);
             }
         }
+        assert_eq!(
+            demand(-1, 6, 99),
+            Demand {
+                main: None,
+                quick: None,
+                hz: 2
+            }
+        );
     }
-
     #[test]
-    fn invalid_settings_stay_in_range() {
-        assert_eq!(sim_settings(0, -1, -1), sim_settings(2, 0, 0));
-        assert_eq!(sim_settings(6, 4, 3), sim_settings(2, 3, 0));
-    }
-
-    #[test]
-    fn samples_depend_only_on_elapsed_time() {
-        let first = sim_sample(0);
-        assert_ne!(first, sim_sample(500));
-        assert_eq!(first, sim_sample(0));
-        for ms in (0..100_000).step_by(100).chain([u64::MAX]) {
-            let sample = sim_sample(ms);
-            assert!((0..=100).contains(&sample.cpu_load));
-            assert!((0..=100).contains(&sample.dgpu_load));
-            assert!(sample.cpu_rpm > 0 && sample.gpu_rpm > 0);
+    fn invalid_fixture_never_falls_back() {
+        for path in [c"", c"/", c"/does-not-exist/omaasus-qt"] {
+            assert!(unsafe { feed_open(false, path.as_ptr()) }.is_null());
         }
     }
 }

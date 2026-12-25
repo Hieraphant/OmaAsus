@@ -8,30 +8,39 @@ Rectangle {
     id: root
     required property var session
     readonly property bool tight: width < 460
-    readonly property var channels: [
-        { key: "cpu", label: "CPU Tctl", tint: Jade.mint },
-        { key: "igpu", label: "Radeon 680M", tint: Jade.blue },
-        { key: "dgpu", label: "RX 7700S", tint: Jade.amber }
-    ]
-    // Keep the familiar scale until a trace needs more room. Use all points
-    // in the displayed history so a cooler sample cannot hide a recent peak.
-    readonly property var samples: session.history
+    property bool processor: false
+    property bool power: false
+    readonly property var channels: {
+        if (power) return [{key: "apu.fast.value", label: "PPT fast · RyzenAdj", tint: Jade.blue}]
+        const cpu = {key: "cpu.tctl", label: "CPU Tctl", tint: Jade.mint}
+        return processor ? [cpu] : [
+            cpu,
+            {key: "igpu.edge", label: "Radeon 680M", tint: Jade.blue},
+            {key: "rx.edge", label: "RX 7700S", tint: Jade.amber}
+        ]
+    }
+    // Each trace keeps its own timestamps and missing slots. Keep the familiar
+    // scale unless the displayed history needs more room, including old peaks.
+    readonly property var samples: session.traces
     readonly property var bounds: {
-        let low = 30, high = 80
-        for (const point of samples) {
-            for (const channel of channels) {
-                const value = point[channel.key]
+        let low = power ? 0 : 30, high = power ? 50 : 80
+        let start = Infinity, end = -Infinity
+        for (const channel of channels) {
+            for (const point of samples[channel.key] ?? []) {
+                start = Math.min(start, point.ms)
+                end = Math.max(end, point.ms)
+                const value = point.value
                 if (!Number.isFinite(value)) continue
                 low = Math.min(low, value)
                 high = Math.max(high, value)
             }
         }
-        return {low, high}
+        return {low, high, start, end}
     }
     readonly property real tick: 10 * Math.ceil((bounds.high - bounds.low) / 70)
     readonly property real axisLow: tick * Math.floor(bounds.low / tick)
     readonly property real axisHigh: tick * Math.ceil(bounds.high / tick)
-    implicitHeight: tight ? 230 : 296
+    implicitHeight: power || processor ? 220 : tight ? 230 : 296
     radius: 10
     color: Jade.panel
     border.color: Jade.line
@@ -47,7 +56,7 @@ Rectangle {
                 ColumnLayout {
                     id: seriesLabel
                     required property var modelData
-                    width: parent.width / 3
+                    width: parent.width / root.channels.length
                     spacing: 5
                     Row {
                         spacing: 6
@@ -63,8 +72,8 @@ Rectangle {
                         }
                     }
                     Text {
-                        objectName: "temperature-" + seriesLabel.modelData.key
-                        text: Readings.label(root.session.sample, seriesLabel.modelData.key, " °C")
+                        objectName: "plot-" + seriesLabel.modelData.key
+                        text: Readings.label(root.session.readings[seriesLabel.modelData.key])
                         Layout.fillWidth: true
                         minimumPixelSize: 10
                         fontSizeMode: Text.HorizontalFit
@@ -85,10 +94,10 @@ Rectangle {
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
-                const w = width - 1, h = height - 26, left = 34
-                if (w <= left || h < 1 || points.length < 2) return
-                const start = points[0].ms, end = points[points.length - 1].ms
-                const x = t => left + (t - start) / Math.max(1, end - start) * (w - left)
+                const w = width - 2, h = height - 26, left = 38
+                if (w <= left || h < 1 || !Number.isFinite(root.bounds.start)) return
+                const start = root.bounds.start, end = root.bounds.end
+                const x = t => start === end ? w : left + (t - start) / (end - start) * (w - left)
                 const lo = root.axisLow, hi = root.axisHigh
                 const y = v => 7 + h * (hi - v) / (hi - lo)
                 ctx.font = "11px sans-serif"
@@ -96,24 +105,27 @@ Rectangle {
                 ctx.strokeStyle = "#2e423b"
                 ctx.lineWidth = 1
                 for (let t = lo; t <= hi; t += root.tick) {
-                    ctx.fillText(t + "°", 0, y(t) + 4)
+                    ctx.fillText(t + (root.power ? " W" : "°"), 0, y(t) + 4)
                     ctx.beginPath()
                     ctx.moveTo(left, y(t))
                     ctx.lineTo(w, y(t))
                     ctx.stroke()
                 }
-                ctx.fillText("−" + Math.round((end - start) / 1000) + " s", left, height - 1)
-                ctx.fillText("Now", w - 25, height - 1)
+                const seconds = (end - start) / 1000
+                if (seconds > 0) ctx.fillText("−" + seconds.toFixed(seconds < 10 ? 1 : 0) + " s", left, height - 1)
+                ctx.fillText("Latest", w - 37, height - 1)
                 ctx.lineWidth = 2
                 ctx.lineJoin = "round"
                 for (const series of root.channels) {
                     ctx.beginPath()
                     ctx.strokeStyle = series.tint.toString()
                     let drawing = false
-                    for (const p of points) {
-                        if (!Number.isFinite(p[series.key])) { drawing = false; continue }
-                        if (!drawing) ctx.moveTo(x(p.ms), y(p[series.key]))
-                        else ctx.lineTo(x(p.ms), y(p[series.key]))
+                    for (const p of points[series.key] ?? []) {
+                        if (!Number.isFinite(p.value)) { drawing = false; continue }
+                        if (!drawing) {
+                            ctx.moveTo(x(p.ms) - 1, y(p.value))
+                            ctx.lineTo(x(p.ms), y(p.value))
+                        } else ctx.lineTo(x(p.ms), y(p.value))
                         drawing = true
                     }
                     ctx.stroke()

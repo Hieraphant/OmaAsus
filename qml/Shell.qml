@@ -75,14 +75,19 @@ Window {
                 ColumnLayout {
                     spacing: 2
                     Text {
-                        text: "Simulation"
+                        text: root.session.sourceName
                         color: Jade.mint
                         font.pixelSize: root.compact ? 11 : 13
                         font.weight: Font.DemiBold
                         Layout.alignment: Qt.AlignRight
                     }
                     Text {
-                        text: "Helper offline"
+                        objectName: "helperStatus"
+                        readonly property var helper: root.session.readings["system.helper"]
+                        text: "Helper · " + (helper?.stale ? "Stale" : (helper?.value ?? "Unknown"))
+                        textFormat: Text.PlainText
+                        Layout.maximumWidth: root.compact ? 115 : 160
+                        elide: Text.ElideRight
                         color: Jade.muted
                         font.pixelSize: 11
                         Layout.alignment: Qt.AlignRight
@@ -149,9 +154,9 @@ Window {
                     y: root.inset
                     width: view.width - root.inset * 2
                     sourceComponent: root.page === 0 ? dashboard : root.page === 5 ? settings : device
-                    Component { id: dashboard; Dashboard { session: root.session } }
-                    Component { id: settings; Settings { session: root.session } }
-                    Component { id: device; DevicePage { session: root.session; page: root.page } }
+                    Component { id: dashboard; Dashboard { compact: root.compact; session: root.session } }
+                    Component { id: settings; Settings { compact: root.compact; session: root.session } }
+                    Component { id: device; DevicePage { compact: root.compact; session: root.session; page: root.page } }
                 }
             }
         }

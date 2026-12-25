@@ -50,7 +50,7 @@ cat > "$HOME/.local/share/applications/omaasus-qt-harness.desktop" <<EOF
 Version=1.0
 Type=Application
 Name=OmaAsus Qt Harness
-Comment=FA617NT desktop simulation
+Comment=FA617NT read-only telemetry with simulation by default
 Exec="$HOME/.local/bin/omaasus-qt"
 Icon=$HOME/.local/share/omaasus-qt/omaasus.svg
 Terminal=false
@@ -80,7 +80,7 @@ kbuildsycoca6 --noincremental
 
 ## Run
 
-Launch **OmaAsus Qt Harness** from the Plasma menu or open the main window from Konsole.
+The menu starts in simulation. Launch **OmaAsus Qt Harness** from the Plasma menu or open the main window from Konsole as the signed-in user. The app profile and brightness controls are session drafts.
 
 ```bash
 "$HOME/.local/bin/omaasus-qt"
@@ -93,6 +93,8 @@ In another Konsole tab, toggle Quick.
 ```
 
 Left-click the **OmaAsus Qt · Simulation** tray icon to toggle Quick. Middle-click opens the main window. Right-click and choose **Quit OmaAsus Qt** to exit.
+
+To change the source, quit first. The command-line option `--fixture /path/to/tree` reads a local fixture. The optional `--read-only` mode uses the installed collectors without elevation. Never combine these options. Inaccessible readings show an error. The application never falls back to simulated data.
 
 ## Update
 

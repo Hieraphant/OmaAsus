@@ -1,10 +1,10 @@
 # OmaAsus Qt Harness (FA617NT) — Source Build, Tests & Archive
 
-Run one command at a time in Konsole on Kubuntu 26.04 x86-64. Check the result before continuing. Only package installation needs `sudo`. The Qt harness uses simulated hardware readings and controls.
+Run one command at a time in Konsole on Kubuntu 26.04 x86-64. Check the result before continuing. Only package installation needs `sudo`. The Qt harness starts in simulation. The checks use simulations and temporary fixture trees. Keep the application unprivileged.
 
 ## 1. Check the build environment
 
-The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. Verify the active tools before building.
+The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. The H003 library requires Rust 1.88 or newer. Verify the active tools before building.
 
 ```bash
 cargo --version
@@ -50,6 +50,11 @@ This configuration requires both KDE adapters. Look for `Quick placement via Lay
 
 ## 4. Compile and test
 
+Cargo resolves the shared `fa617nt-telemetry` library at the exact Git revision
+in `core/Cargo.toml`. GitHub and crates.io access are needed for uncached
+sources. A populated Cargo cache also works offline. There is no separate
+Iced build, hardware service installation or local Ground-Master path.
+
 ```bash
 cmake --build "$HOME/OmaAsus-Qt/build" --parallel 4
 ```
@@ -58,11 +63,11 @@ cmake --build "$HOME/OmaAsus-Qt/build" --parallel 4
 ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
 ```
 
-Check `simulation`, `recorder`, `windows`, `scaled` and `launcher`. The launcher test uses a private D-Bus session. A skipped test still needs verification. A failure at `windowIcon().pixmap` can indicate missing `qt6-svg-plugins`.
+Check `telemetry`, `recorder`, `windows`, `scaled` and `launcher`. The launcher test uses a private D-Bus session. A skipped test still needs verification. A failure at `windowIcon().pixmap` can indicate missing `qt6-svg-plugins`.
 
 ### Run without installing
 
-Quit any previous Qt harness, then launch the main window.
+Quit any previous Qt harness, then launch the main window in simulation. A second launch on the session bus keeps the existing data source.
 
 ```bash
 "$HOME/OmaAsus-Qt/build/omaasus-qt"

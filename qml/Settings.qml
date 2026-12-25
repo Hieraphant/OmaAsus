@@ -5,6 +5,7 @@ import "."
 ColumnLayout {
     id: root
     required property var session
+    required property bool compact
     spacing: 14
     Text { text: "Settings"; color: Jade.text; font.pixelSize: 24; font.weight: Font.DemiBold }
     Rectangle {
@@ -118,5 +119,17 @@ ColumnLayout {
                 JadeButton { text: "Quit"; onClicked: root.session.quit() }
             }
         }
+    }
+    Text {
+        Layout.fillWidth: true
+        text: "Active app profile · " + root.session.profiles[root.session.profile]
+        color: Jade.text
+        wrapMode: Text.Wrap
+    }
+    Sections {
+        Layout.fillWidth: true
+        session: root.session
+        page: 5
+        compact: root.compact
     }
 }

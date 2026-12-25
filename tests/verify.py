@@ -20,12 +20,17 @@ def development(root):
         if key in os.environ:
             env[key] = os.environ[key]
     # Resolve any existing Rust toolchain before changing HOME. No rustup
-    # initialization, installs or registry access in the temporary home.
+    # initialization or toolchain installs in the temporary home.
     if shutil.which("rustup"):
         result = sp.run(["rustup", "which", "cargo"], capture_output=True, text=True)
         if result.returncode == 0:
             env["PATH"] = str(Path(result.stdout.strip()).parent) + os.pathsep + env["PATH"]
-    env.update(CARGO_HOME=str(root / "cargo"), CARGO_NET_OFFLINE="true",
+    # Use the same Cargo cache and network settings as the documented build.
+    # A staged directory source can supply the crates for an offline run.
+    for key in ("CARGO_NET_OFFLINE", "CARGO_HTTP_CAINFO", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    env.update(CARGO_HOME=os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
                DBUS_SESSION_BUS_ADDRESS="disabled:", QT_SCALE_FACTOR="1")
     return env
 
@@ -34,12 +39,14 @@ def verify(root, offscreen):
     env = development(root)
     build = root / "build"
     for cmd in (["cmake", "-S", SOURCE, "-B", build, "-G", "Ninja",
-                 "-DCMAKE_BUILD_TYPE=Release", "-DENABLE_PLASMA=ON", "-DBUILD_TESTING=ON"],
+                 "-DCMAKE_BUILD_TYPE=Release", "-DENABLE_PLASMA=ON", "-DBUILD_TESTING=ON",
+                 "-DCMAKE_REQUIRE_FIND_PACKAGE_LayerShellQt=ON",
+                 "-DCMAKE_REQUIRE_FIND_PACKAGE_KF6GlobalAccel=ON"],
                 ["cmake", "--build", build, "--parallel", "4", "--target", "all", "workload"]):
         sp.run(cmd, env=env, cwd=root, check=True, timeout=900)
     # The separate virtual runner preflights Unix sockets before starting a bus.
     cases = [
-        ("offscreen", ["ctest", "--test-dir", build, "-R", "^(simulation|windows|scaled|recorder)$",
+        ("offscreen", ["ctest", "--test-dir", build, "-R", "^(telemetry|windows|scaled|recorder)$",
                        "--no-tests=error", "--output-on-failure"]),
         ("distribution", [sys.executable, TESTS / "distribution.py", build]),
         ("measurements", [sys.executable, TESTS / "measure.py", build]),

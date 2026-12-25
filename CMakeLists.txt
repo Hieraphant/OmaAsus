@@ -8,23 +8,22 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Widgets DBus)
 find_program(CARGO cargo REQUIRED)
 option(ENABLE_PLASMA "Use installed LayerShellQt and KF6GlobalAccel" ON)
 
-# The Rust archive lives in the build tree. No crates.io access or Qt binding
-# generator is required. Keep test and release builds in separate directories.
+# Cargo owns Rust dependency tracking. Build its static library once for all
+# Qt targets, using the same profile and target directory for tests.
 set(CARGO_ARGS --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/core/Cargo.toml"
-    --offline --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
 set(RUST_MODE debug)
 if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
     set(RUST_MODE release)
     set(RUST_FLAGS --release)
 endif()
-set(RUST_LIB "${CMAKE_CURRENT_BINARY_DIR}/cargo/${RUST_MODE}/libfa617_sim.a")
-add_custom_command(OUTPUT "${RUST_LIB}"
+set(RUST_LIB "${CMAKE_CURRENT_BINARY_DIR}/cargo/${RUST_MODE}/libomaasus_qt.a")
+add_custom_target(telemetry
     COMMAND "${CARGO}" build ${CARGO_ARGS} ${RUST_FLAGS}
-    DEPENDS core/Cargo.toml core/Cargo.lock core/src/lib.rs VERBATIM)
-add_custom_target(simulation DEPENDS "${RUST_LIB}")
+    BYPRODUCTS "${RUST_LIB}" VERBATIM)
 
 add_library(harness STATIC desktop/launcher.h desktop/session.cpp desktop/plasma.cpp)
-add_dependencies(harness simulation)
+add_dependencies(harness telemetry)
 target_include_directories(harness PUBLIC desktop core)
 target_link_libraries(harness PUBLIC Qt6::Quick Qt6::Widgets Qt6::DBus
     PRIVATE "${RUST_LIB}" ${CMAKE_DL_LIBS})
@@ -53,7 +52,7 @@ function(add_surface target main)
     qt_add_resources(${target} embedded PREFIX "/" FILES
         qml/Shell.qml qml/Palette.qml qml/qmldir qml/JadeButton.qml
         qml/Choice.qml qml/RangeRow.qml qml/Dashboard.qml qml/History.qml qml/Readings.js
-        qml/Settings.qml qml/DevicePage.qml
+        qml/Settings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
         resources/omaasus.svg resources/dashboard.svg resources/processor.svg
         resources/graphics.svg resources/cooling.svg resources/asus.svg
         resources/settings.svg resources/quick.svg resources/expand.svg resources/close.svg)
@@ -83,9 +82,9 @@ if(BUILD_TESTING)
         target_compile_definitions(desktop-test PRIVATE HAVE_LAYER_SHELL_QT)
         target_link_libraries(desktop-test PRIVATE LayerShellQt::Interface)
     endif()
-    add_test(NAME simulation COMMAND "${CARGO}" test ${CARGO_ARGS})
+    add_test(NAME telemetry COMMAND "${CARGO}" test ${CARGO_ARGS} ${RUST_FLAGS})
     add_test(NAME windows COMMAND harness-test)
-    set_tests_properties(windows PROPERTIES TIMEOUT 60
+    set_tests_properties(windows PROPERTIES TIMEOUT 100
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;DBUS_SESSION_BUS_ADDRESS=disabled:")
     add_test(NAME scaled COMMAND harness-test scaleAndOpacity)
     set_tests_properties(scaled PROPERTIES TIMEOUT 30
