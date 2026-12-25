@@ -11,7 +11,8 @@ mod scan;
 mod simulation;
 mod worker;
 
-use crate::model::Page;
+pub use asus::{GpuMode, GpuStep};
+pub use routes::Section;
 use scan::Scan;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -19,6 +20,40 @@ use std::{
     time::{Duration, Instant},
 };
 pub use worker::Feed;
+
+/// Consumer identities used for scheduling and projections, independent of the renderer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Dashboard,
+    Processor,
+    Graphics,
+    Cooling,
+    Asus,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: [Self; 6] = [
+        Self::Dashboard,
+        Self::Processor,
+        Self::Graphics,
+        Self::Cooling,
+        Self::Asus,
+        Self::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Processor => "Processor",
+            Self::Graphics => "Graphics",
+            Self::Cooling => "Cooling",
+            Self::Asus => "ASUS",
+            Self::Settings => "Settings",
+        }
+    }
+}
 
 const IGPU: &str = "/sys/bus/pci/devices/0000:78:00.0";
 const DGPU: &str = "/sys/bus/pci/devices/0000:03:00.0";
@@ -113,7 +148,6 @@ impl Batch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
-    Startup,
     Native,
     Processor,
     Graphics,
@@ -128,7 +162,6 @@ impl Group {
     fn interval(self, demand: &Demand) -> Duration {
         use Group::*;
         let visible = match self {
-            Startup => return Duration::MAX,
             Native => return Duration::from_secs_f64(1.0 / f64::from(demand.hz.clamp(1, 5))),
             Apu => demand.has(Page::Dashboard) || demand.has(Page::Processor),
             Processor => demand.has(Page::Processor) || demand.has(Page::Settings),
@@ -136,7 +169,6 @@ impl Group {
             Cooling => demand.has(Page::Cooling) || demand.has(Page::Settings),
             Platform => {
                 demand.has(Page::Asus)
-                    || demand.has(Page::Graphics)
                     || demand.has(Page::Settings)
                     || demand.quick == Some(Page::Dashboard)
             }
@@ -276,6 +308,18 @@ impl Store {
             age,
             last < frame.at || age > Group::Apu.interval(&demand).saturating_mul(2),
         ))
+    }
+
+    /// Only a fresh, recognized firmware pair can be used for transition planning.
+    /// SAG and driver runtime never participate in this decision.
+    pub fn gpu_mode(&self, now: Instant, demand: Demand) -> Option<GpuMode> {
+        let reading = self.reading("asus.gpu_mode", now, demand)?;
+        let Value::Text(label) = reading.field.value.as_ref().ok()? else {
+            return None;
+        };
+        GpuMode::ALL
+            .into_iter()
+            .find(|m| !reading.stale && m.label() == label)
     }
 
     pub fn sample_number(&self) -> u64 {

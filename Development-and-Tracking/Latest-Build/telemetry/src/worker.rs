@@ -1,16 +1,15 @@
 use super::*;
-use crate::Message;
-use iced::{
-    Task,
-    futures::{StreamExt, stream::FuturesUnordered},
-};
 use std::{
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::{process::Command, task::spawn_blocking, time::timeout};
 use tokio::{
     sync::watch,
+    task::JoinSet,
     time::{MissedTickBehavior, interval},
 };
 
@@ -25,9 +24,7 @@ impl Lane {
     fn groups(self) -> &'static [Group] {
         use Group::*;
         match self {
-            Self::Native => &[
-                Startup, Native, Processor, Graphics, Cooling, Platform, Inventory,
-            ],
+            Self::Native => &[Native, Processor, Graphics, Cooling, Platform, Inventory],
             Self::Apu => &[Apu],
             Self::Bus => &[Services],
         }
@@ -48,28 +45,64 @@ struct Delivery {
     result: Result<Vec<Frame>, String>,
 }
 
-/// The UI owns the demand sender and reads only the most recent snapshot.
+#[derive(Default)]
+struct Refresh {
+    platform: AtomicBool,
+    graphics: AtomicBool,
+}
+
+/// The caller owns the demand sender and reads only the most recent snapshot.
 /// Rendering may miss a publication without delaying acquisition or replaying
 /// a backlog of old readings. History is updated before publishing.
 #[derive(Default)]
 pub struct Feed {
-    pub mode: Mode,
+    mode: Mode,
+    refresh: Arc<Refresh>,
     demand: Option<watch::Sender<Demand>>,
     latest: Option<watch::Receiver<Arc<Store>>>,
 }
 
 impl Feed {
-    pub fn start(&mut self, demand: Demand) -> Task<Message> {
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+
+    pub fn mode(&self) -> &Mode {
+        &self.mode
+    }
+
+    /// Drive this future on a Tokio runtime. Only the first call creates a worker.
+    /// Dropping the feed closes its control channel and stops the worker.
+    pub fn start(
+        &mut self,
+        demand: Demand,
+    ) -> Option<impl Future<Output = ()> + Send + 'static + use<>> {
         if self.demand.is_some() {
-            return Task::none();
+            return None;
         }
         let (control, settings) = watch::channel(demand);
         let (publish, latest) = watch::channel(Arc::new(Store::default()));
         self.demand = Some(control);
         self.latest = Some(latest);
-        Task::perform(serve(self.mode.clone(), settings, publish), |_| {
-            Message::Redraw
-        })
+        Some(serve(
+            self.mode.clone(),
+            settings,
+            publish,
+            self.refresh.clone(),
+        ))
+    }
+
+    /// Coalesce explicit refreshes from any consumer into the next native poll.
+    pub fn refresh_platform(&self) {
+        self.refresh.platform.store(true, Ordering::Relaxed);
+    }
+
+    /// Refresh driver details alongside the next live readings for both GPUs.
+    pub fn refresh_graphics(&self) {
+        self.refresh.graphics.store(true, Ordering::Relaxed);
     }
 
     pub fn update(&self, demand: Demand) {
@@ -80,6 +113,12 @@ impl Feed {
                 changed
             });
         }
+    }
+
+    /// Subscribe after starting the feed. Consumers can skip intermediate
+    /// publications without stalling collection or allocating a sample queue.
+    pub fn subscribe(&self) -> Option<watch::Receiver<Arc<Store>>> {
+        self.latest.clone()
     }
 
     pub fn snapshot(&self) -> Arc<Store> {
@@ -94,12 +133,14 @@ async fn serve(
     mode: Mode,
     mut settings: watch::Receiver<Demand>,
     publish: watch::Sender<Arc<Store>>,
+    refresh: Arc<Refresh>,
 ) {
     let mut engine = Engine::default();
     let mut demand = *settings.borrow_and_update();
     let mut clock = interval(demand.period());
     clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut pending = FuturesUnordered::new();
+    let mut pending = JoinSet::new();
+    let mut active = BTreeMap::new();
     loop {
         tokio::select! {
             changed=settings.changed()=>{
@@ -112,19 +153,20 @@ async fn serve(
                 demand=next;
             }
             at=clock.tick()=>{
-                let jobs=engine.plan(at.into_std(),demand);
+                let jobs = engine.poll(at.into_std(), demand, &refresh);
                 if jobs.is_empty(){continue}
                 let scan=Arc::new(Scan::new(&mode,engine.sequence));
                 for job in jobs {
                     let (mode,scan,cpu)=(mode.clone(),scan.clone(),engine.cpu.clone());
-                    pending.push(async move {
-                        let result=run(&job,mode,scan,cpu).await;
-                        Arc::new(Delivery{job,result})
-                    });
+                    let task_job = job.clone();
+                    let task = pending.spawn(async move { run(&task_job, mode, scan, cpu).await });
+                    active.insert(task.id(), job);
                 }
             }
-            Some(delivery)=pending.next(), if !pending.is_empty()=>{
-                engine.receive(delivery);
+            Some(joined)=pending.join_next_with_id(), if !pending.is_empty()=>{
+                let (id, result) = joined.unwrap_or_else(|e| (e.id(), Err(e.to_string())));
+                let job = active.remove(&id).expect("registered telemetry job");
+                engine.receive(Delivery { job, result });
                 if publish.send(Arc::new(engine.store.clone())).is_err(){break}
             }
         }
@@ -141,6 +183,18 @@ struct Engine {
 }
 
 impl Engine {
+    fn poll(&mut self, at: Instant, demand: Demand, refresh: &Refresh) -> Vec<Job> {
+        if refresh.platform.swap(false, Ordering::Relaxed) {
+            // A busy native job retains its slot. Removing this deadline
+            // keeps the request due until a later poll can accept it.
+            self.last.remove(&Group::Platform);
+        }
+        if refresh.graphics.swap(false, Ordering::Relaxed) {
+            self.last.remove(&Group::Graphics);
+        }
+        self.plan(at, demand)
+    }
+
     // One timer for the process. Collect only due sources, never queue a second
     // invocation behind a slow one. The native lane shares a single Scan with
     // the GPU detail, platform and inventory readers on coincident ticks.
@@ -180,8 +234,7 @@ impl Engine {
         jobs
     }
 
-    fn receive(&mut self, delivery: Arc<Delivery>) {
-        let Delivery { job, result } = Arc::unwrap_or_clone(delivery);
+    fn receive(&mut self, Delivery { job, result }: Delivery) {
         if self.busy.get(&job.lane) != Some(&job.sequence) {
             return;
         }
@@ -245,7 +298,6 @@ fn native(scan: &Scan, cpu: &mut cpu::Cpu, now: Instant) -> Batch {
 fn read_group(group: Group, scan: &Scan, cpu: &Mutex<cpu::Cpu>, at: Instant) -> Batch {
     let mut fields = Batch::default();
     match group {
-        Group::Startup => asus::startup(scan, &mut fields),
         Group::Native => {
             return native(scan, &mut cpu.lock().unwrap_or_else(|e| e.into_inner()), at);
         }

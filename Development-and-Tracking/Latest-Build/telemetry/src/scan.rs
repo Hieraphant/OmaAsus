@@ -7,7 +7,20 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use super::Mode;
+use super::{DGPU, IGPU, Mode};
+
+// A class alias can point at the same monitor as the PCI reader. Identify
+// the device from the resolved path before opening even the name attribute.
+fn gpu_monitor(file: &Path) -> Option<&'static str> {
+    let owner = file
+        .ancestors()
+        .find(|p| p.ends_with("hwmon"))?
+        .parent()?
+        .file_name()?;
+    [IGPU, DGPU]
+        .into_iter()
+        .find(|pci| Path::new(pci).file_name() == Some(owner))
+}
 
 type Files = BTreeMap<String, String>;
 type ResultOf<T> = Result<T, String>;
@@ -38,7 +51,7 @@ pub(super) struct Scan {
     root: Option<PathBuf>,
     memory: Option<Files>,
     aliases: Cache<PathBuf>,
-    files: Cache<String>,
+    files: Cache<Vec<u8>>,
     dirs: Cache<Vec<String>>,
     #[cfg(test)]
     calls: Mutex<HashMap<String, usize>>,
@@ -110,6 +123,20 @@ impl Scan {
     }
 
     pub(super) fn read(&self, path: &str) -> ResultOf<String> {
+        let bytes = self.bytes(path)?;
+        let s = std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())?
+            .trim();
+        if s.is_empty() {
+            Err("Empty reading".into())
+        } else {
+            Ok(s.to_owned())
+        }
+    }
+
+    // EFI variables contain a binary attribute header and payload. Decode
+    // text only on request so both forms share one cached read per poll.
+    pub(super) fn bytes(&self, path: &str) -> ResultOf<Vec<u8>> {
         // A class symlink and a PCI/platform path can be the same sensor.
         // Multiple logical CPUs can also point at one frequency policy.
         let resolved =
@@ -125,27 +152,29 @@ impl Scan {
             } else {
                 None
             };
+        if path.starts_with("/sys/class/hwmon/")
+            && let Some(pci) = resolved.as_deref().and_then(gpu_monitor)
+            && self.read(&format!("{pci}/power/runtime_status"))? != "active"
+        {
+            return Err("GPU monitor is inactive".into());
+        }
         let key = resolved.as_deref().and_then(Path::to_str).unwrap_or(path);
         self.files.once(key, || {
             #[cfg(test)]
             {
                 *self.calls.lock().unwrap().entry(key.into()).or_default() += 1;
             }
-            let s = if let Some(files) = &self.memory {
-                files.get(path).cloned().ok_or("Missing fixture field")?
-            } else {
-                let file = match resolved.as_ref() {
-                    Some(p) => p.clone(),
-                    None => self.path(path)?,
-                };
-                fs::read_to_string(file).map_err(|e| e.to_string())?
-            };
-            let s = s.trim();
-            if s.is_empty() {
-                Err("Empty reading".into())
-            } else {
-                Ok(s.to_owned())
+            if let Some(files) = &self.memory {
+                return files
+                    .get(path)
+                    .map(|s| s.as_bytes().to_vec())
+                    .ok_or_else(|| "Missing fixture field".into());
             }
+            let file = match resolved.as_ref() {
+                Some(p) => p.clone(),
+                None => self.path(path)?,
+            };
+            fs::read(file).map_err(|e| e.to_string())
         })
     }
 
@@ -192,5 +221,36 @@ impl Scan {
     #[cfg(test)]
     pub(super) fn calls(&self, path: &str) -> usize {
         self.calls.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn class_alias_respects_gpu_runtime_status_before_opening_name() {
+        let alias = "/sys/class/hwmon/hwmon7/name";
+        for pci in [IGPU, DGPU] {
+            let name = format!("{pci}/hwmon/hwmon7/name");
+            let status = format!("{pci}/power/runtime_status");
+            for state in [Some("active"), Some("suspended"), None] {
+                let scan = Scan::default();
+                scan.aliases
+                    .once(alias, || Ok(PathBuf::from(&name)))
+                    .unwrap();
+                let _ = scan.files.once(&status, || {
+                    state.map(|s| s.as_bytes().to_vec()).ok_or("missing".into())
+                });
+                scan.files.once(&name, || Ok(b"amdgpu".to_vec())).unwrap();
+                assert_eq!(scan.read(alias).is_ok(), state == Some("active"));
+            }
+        }
+        assert!(
+            gpu_monitor(Path::new(
+                "/sys/devices/platform/asus-nb-wmi/hwmon/hwmon4/name"
+            ))
+            .is_none()
+        );
     }
 }

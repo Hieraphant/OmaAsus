@@ -522,8 +522,17 @@ dependencies = [
 name = "fa617nt-harness"
 version = "0.1.0"
 dependencies = [
+ "fa617nt-telemetry",
  "iced",
  "ksni",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
+name = "fa617nt-telemetry"
+version = "0.1.0"
+dependencies = [
  "tokio",
  "zbus",
 ]

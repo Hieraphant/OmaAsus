@@ -4,6 +4,10 @@ Dashboard, Processor, Graphics, Cooling, ASUS and Settings share one
 read-only telemetry service with Quick. **Sources** shows the origin and
 age of each field. The tray profile is still an in-memory selection.
 The only telemetry setting is the session's shared sampling rate.
+[Checklist v3](../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html),
+the [hardware paths](../../Verified-Hardware-and-Checklist/Hardware-Paths)
+and the [installed software baseline](../../Install-Build-Directions/Installed-Software.md)
+describe the target machine. The reader needs no new system service.
 
 ## Build and run
 
@@ -11,18 +15,19 @@ Use a regular Linux account with Rust and Cargo, a C linker, a desktop font,
 and an X11 or Wayland session. The reference build uses Rust 1.92.0.
 A session bus and a StatusNotifierItem host provide the tray menu.
 
-Run these commands from the crate directory in the compilation worktree
+Run these commands from the workspace directory in the compilation worktree
 with the source and lockfile from the same Ground-Master revision.
 
 ```sh
-cargo fmt --check
-cargo build --locked
-cargo test --locked --no-run
-./target/debug/omaasus --simulate
+cargo fmt --all --check
+cargo build -p fa617nt-telemetry
+cargo build --workspace
+cargo test --workspace --no-run
 ```
 
-The test build prints the executable path. Run that executable from the
-verification worktree. See the [build register](../Registers/Build-Register-Tracker/BUILD.md)
+Run the resulting test executables from the verification worktree.
+For a desktop check, launch the compiled `omaasus --simulate` from there
+in an isolated session. See the [build register](../Registers/Build-Register-Tracker/BUILD.md)
 for the branch responsibilities and checks.
 
 ### Choose a source at first launch
@@ -59,6 +64,67 @@ launch runs independently.
 If the tray is unavailable, the last window minimizes on close. Use **Quit**
 in its header to exit. The offline checks need no laptop hardware or helper.
 
+## Reusing the reader
+
+[fa617nt-telemetry](telemetry) is a workspace library with its own manifest.
+It depends on Tokio and zbus. A separate Rust consumer can point its path
+dependency at this directory. The library has no dependency on Iced,
+the tray, the app's message loop or a desktop session.
+
+Start one [Feed](telemetry/src/worker.rs) in a Tokio runtime with the time
+and I/O drivers enabled. Use the same feed for the lifetime of the process.
+After starting it, the owner sends changes to the combined demand and
+each consumer can subscribe to the latest immutable snapshot.
+
+~~~rust
+use fa617nt_telemetry::{Demand, Feed, Mode, Page};
+use std::time::Instant;
+
+async fn read_platform() {
+    let mut feed = Feed::new(Mode::Simulation);
+    let demand = Demand { main: Some(Page::Asus), quick: None, hz: 2 };
+    let task = tokio::spawn(feed.start(demand).unwrap());
+    let mut updates = feed.subscribe().unwrap();
+    while updates.changed().await.is_ok() {
+        let sample = updates.borrow_and_update().clone();
+        if sample.sample_number() > 0 {
+            println!("{:?}", sample.gpu_mode(Instant::now(), demand));
+            break;
+        }
+    }
+    drop(feed);
+    task.await.unwrap();
+}
+~~~
+
+Use `feed.update(demand)` when page visibility or sampling rate changes.
+Call `feed.snapshot()` for a nonblocking view. The three workers publish
+independently. Use `Store::sections` to select fields and `Store::reading`
+to get their values, source, age, stale flag and any error. A missing
+entry means that group has yet to report or its channels have changed.
+A second `start` returns `None`. Dropping the feed stops the worker.
+
+## ASUS readback
+
+| Mode | dgpu_disable | gpu_mux_mode |
+| --- | --- | --- |
+| Integrated | 1 | 1 |
+| Hybrid | 0 | 1 |
+| Ultimate | 0 | 0 |
+
+The ASUS page and Quick highlight only a fresh, valid pair. An incomplete
+read or any other pair shows Unknown. Smart Access Graphics reads byte 4
+after the EFI attributes in the single matching `AsusAmdAaSag-*` file.
+A missing, ambiguous, truncated or invalid result affects only this BIOS
+indicator. Panel Overdrive and keyboard readings are independent. A
+write-only keyboard effect stays unavailable.
+
+`GpuMode::next_step` describes one transition without applying it.
+Transitions between Integrated and Ultimate pass through Hybrid.
+Changing `gpu_mux_mode` needs a restart. Verify fresh readback with
+`GpuStep::verify` after any required restart before planning the next step.
+There is no hardware writer or restart command in this build.
+
 ## Acquisition and limits
 
 One background clock schedules reads for the entire process. Repaints
@@ -67,8 +133,10 @@ native interval is 500 ms. Change it from Settings in either window.
 The coordinator coalesces due groups, caches reads and errors for that
 poll, and skips overlapping work. A visible consumer in either window
 shortens detail refreshes from 15 seconds to 3 seconds. Opening a page
-does not force a new sample. The startup MUX is read once, even on failure.
-Panel ownership remains a separate observation.
+does not force a new sample. ASUS Refresh requests platform readings.
+Refresh on either graphics card requests both adapters' details. Each
+request joins the next native poll, so repeated clicks in either window
+share the same read and result. Neither action applies any settings.
 
 - The native worker reads CPU counters, temperatures, GPU sensors, actual
   RX cap bounds and ASUS tachometers. It also handles due configuration,

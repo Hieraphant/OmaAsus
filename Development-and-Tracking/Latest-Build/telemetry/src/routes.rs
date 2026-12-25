@@ -14,7 +14,6 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
     if key.starts_with("error.") {
         return Some((0, "Acquisition error"));
     }
-    let display = matches!(key, "asus.mux" | "asus.panel" | "asus.rx_disabled");
     let rpm = matches!(key, CPU_FAN | GPU_FAN);
     let gpu = key.starts_with("rx.") || key.starts_with("igpu.");
     Some(match page {
@@ -30,7 +29,13 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
             _ if rpm => (4, "Fan speeds"),
             "apu.fast.value" | "apu.stapm.limit" => (5, "RyzenAdj · package"),
             _ if key.starts_with("aux.") => (6, "Other temperatures"),
-            "rx.cap" | "rx.cap_min" | "rx.cap_max" | "keyboard.brightness" if quick => {
+            "rx.cap"
+            | "rx.cap_min"
+            | "rx.cap_max"
+            | "keyboard.brightness"
+            | "keyboard.max_brightness"
+                if quick =>
+            {
                 (7, "Quick readings")
             }
             _ => return None,
@@ -55,7 +60,6 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
             _ if key.starts_with("cpu.core.") => (6, "CPU frequency policies"),
             _ => return None,
         },
-        Graphics if display => (3, "Display route"),
         Graphics if gpu => {
             let rx = key.starts_with("rx.");
             if key.contains(".pp_") {
@@ -73,9 +77,7 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
         Cooling if rpm || key == "fan.table" => (1, "ASUS cooling"),
         Cooling if key.starts_with("fan.cpu.") => (2, "CPU fan · active table"),
         Cooling if key.starts_with("fan.gpu.") => (3, "GPU fan · active table"),
-        Asus if key.starts_with("asus.") || matches!(key, "rx.status" | "igpu.status") => {
-            (1, "Display & graphics")
-        }
+        Asus if key.starts_with("asus.") => (1, "ASUS platform"),
         Asus if key.starts_with("keyboard.") => (2, "Keyboard lighting"),
         Settings if key.starts_with("system.files.") || key == "system.helper" => {
             (4, "Hardware helper")
@@ -98,7 +100,14 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
         {
             (1, "System inventory")
         }
-        Settings if rpm || key.starts_with("keyboard.") || key.ends_with(".mode") => {
+        Settings
+            if rpm
+                || key.starts_with("keyboard.")
+                || matches!(
+                    key,
+                    "igpu.mode" | "rx.mode" | "fan.cpu.mode" | "fan.gpu.mode"
+                ) =>
+        {
             (3, "Device sources")
         }
         _ => return None,
@@ -114,6 +123,14 @@ impl Store {
             }
         }
         let priority = [
+            "asus.gpu_mode",
+            "asus.sag",
+            "asus.panel_od",
+            "keyboard.brightness",
+            "keyboard.max_brightness",
+            "keyboard.effect",
+            "keyboard.speed",
+            "keyboard.persistence",
             "cpu.tctl",
             "igpu.edge",
             "rx.edge",

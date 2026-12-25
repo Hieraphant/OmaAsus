@@ -50,7 +50,7 @@ fn skin_limit(scan: &Scan) -> Result<f64, String> {
             })
     });
     // ryzen_smu exposes the four-byte little-endian version, not ASCII digits.
-    if !supported || scan.read(TABLE)?.as_bytes() != 0x450005_u32.to_le_bytes() {
+    if !supported || scan.bytes(TABLE)? != 0x450005_u32.to_le_bytes() {
         return Err("Unverified FA617NT PM table for STT_MIN_LIMIT".into());
     }
     let limits = scan.read(LIMITS)?;
@@ -246,6 +246,20 @@ mod tests {
             report.replace("40A00000", "40A0"),
         ] {
             assert!(read(&input).get("apu.slow_time").unwrap().value.is_err());
+        }
+    }
+
+    #[test]
+    fn pm_table_version_is_exact_binary_data() {
+        for version in ["\x05\0E\0\n", "\x05\0E", "450005", "\x04\0E\0"] {
+            let scan = Scan::fixture(&[
+                (&format!("{DRIVER}/AMDI0102:00/uevent"), "DRIVER=amd-pmf"),
+                ("/sys/class/dmi/id/board_name", "FA617NT"),
+                (TABLE, version),
+                (LIMITS, "stt_min:145000"),
+            ]);
+            assert!(skin_limit(&scan).is_err());
+            assert_eq!(scan.calls(LIMITS), 0);
         }
     }
 

@@ -138,3 +138,57 @@ fn outgoing_quick_keeps_its_title_until_iced_finishes_closing_it() {
     assert!(app.closing_quick.is_none());
     assert_eq!(app.title(new), "OmaAsus Quick · Processor");
 }
+
+#[test]
+fn both_surfaces_build_readings_from_a_single_simulated_feed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut app = App::default();
+        app.session.telemetry = telemetry::Feed::new(Mode::Simulation);
+        app.main.id = Some(window::Id::unique());
+        app.quick.id = Some(window::Id::unique());
+        let demand = app.demand();
+        let task = tokio::spawn(app.session.telemetry.start(demand).unwrap());
+        let mut snapshots = app.session.telemetry.subscribe().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let snapshot = snapshots.borrow_and_update().clone();
+                if snapshot.sample_number() > 0
+                    && snapshot.keys().any(|k| k == "apu.fast.value")
+                    && snapshot.keys().any(|k| k == "system.helper")
+                {
+                    break;
+                }
+                snapshots.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let first = app.session.telemetry.snapshot();
+        for page in Page::ALL {
+            for surface in [Surface::Main, Surface::Quick] {
+                send(&mut app, Message::Navigate(surface, page));
+                for sources in [false, true] {
+                    drop(readings::content(
+                        page,
+                        surface,
+                        &app.session,
+                        app.demand(),
+                        sources,
+                        surface == Surface::Main,
+                    ));
+                }
+            }
+        }
+        send(&mut app, Message::RefreshAsus);
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &app.session.telemetry.snapshot()
+        ));
+        drop(app);
+        task.await.unwrap();
+    });
+}

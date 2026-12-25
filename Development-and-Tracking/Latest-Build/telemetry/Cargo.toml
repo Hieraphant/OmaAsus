@@ -1,0 +1,10 @@
+[package]
+name = "fa617nt-telemetry"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", default-features = false, features = ["rt", "process", "time", "sync", "macros"] }

@@ -161,6 +161,8 @@ fn only_active_consumers_shorten_background_periods() {
     assert_eq!(Group::Platform.interval(&d), visible);
     d.main = Some(Page::Graphics);
     assert_eq!(Group::Graphics.interval(&d), visible);
+    d.quick = None;
+    assert_eq!(Group::Platform.interval(&d), background);
     d.quick = Some(Page::Settings);
     assert_eq!(Group::Apu.interval(&d), background);
     assert_eq!(Group::Cooling.interval(&d), visible);

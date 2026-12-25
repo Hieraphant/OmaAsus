@@ -45,6 +45,19 @@ pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
         "/sys/class/hwmon/hwmon1/temp1_input",
         &((44 + wave(24)) * 1000).to_string(),
     );
+    put(
+        "/sys/firmware/efi/efivars/AsusAmdAaSag-00000000-0000-0000-0000-000000000001",
+        "\x07\0\0\0\x01",
+    );
+    put(
+        "/sys/bus/platform/drivers/amd-pmf/AMDI0102:00/uevent",
+        "DRIVER=amd-pmf",
+    );
+    put("/sys/kernel/ryzen_smu_drv/pm_table_version", "\x05\0E\0");
+    put(
+        "/sys/kernel/debug/amd_pmf/current_power_limits",
+        "stt_min:145000",
+    );
     let asus = "/sys/devices/platform/asus-nb-wmi";
     let fans = format!("{asus}/hwmon/hwmon2");
     for (file, value) in [
@@ -79,15 +92,6 @@ pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
 
     for (pci, card, edge) in [(IGPU, 0, 42 + wave(12)), (DGPU, 1, 39 + wave(32))] {
         let root = format!("{pci}/hwmon/hwmon{}", card + 3);
-        let panel = format!("{pci}/drm/card{card}/card{card}-eDP-1");
-        let route = if pci == IGPU {
-            ["connected", "enabled", "On"]
-        } else {
-            ["disconnected", "disabled", "Off"]
-        };
-        for (name, v) in ["status", "enabled", "dpms"].into_iter().zip(route) {
-            put(&format!("{panel}/{name}"), v);
-        }
         put(&format!("{pci}/power/runtime_status"), "active");
         put(
             &format!("{pci}/gpu_busy_percent"),

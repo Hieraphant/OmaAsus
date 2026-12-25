@@ -1,4 +1,4 @@
-//! FA617NT GPU data. PCI identity never depends on enumeration or panel ownership.
+//! FA617NT GPU data. Identify each adapter by PCI address.
 use super::{Batch, DGPU, IGPU, Scan};
 
 const UW_PER_W: u64 = 1_000_000;
@@ -235,7 +235,12 @@ impl<'a> Card<'a> {
                 "power",
                 "Average draw",
                 "power1_average",
-                read("power1_average"),
+                match &ppt {
+                    Ok(label) if !label.eq_ignore_ascii_case("ppt") => {
+                        Err(format!("Unexpected RX power channel {label}"))
+                    }
+                    _ => read("power1_average"),
+                },
             );
             watts("cap", "Current cap", "power1_cap", read("power1_cap"));
             watts(
@@ -348,7 +353,6 @@ pub(super) fn details(scan: &Scan, out: &mut Batch) {
             );
         }
         if card.pci == IGPU {
-            card.text(out, "boot_vga", "Boot VGA diagnostic", "boot_vga");
             card.text(
                 out,
                 "pp_od_clk_voltage",
@@ -437,6 +441,21 @@ mod tests {
         assert!(whole_watts(90_000_000, 89_000_000).is_err());
         assert!(whole_watts(80_250_000, 80_500_000).is_err());
         assert_eq!(whole_watts(80_250_000, 110_500_000).unwrap(), "81–110 W");
+    }
+
+    #[test]
+    fn contradictory_rx_sensor_label_only_invalidates_draw() {
+        let out = capture(&[
+            ("rx/power/runtime_status", "active"),
+            ("rx/hwmon/hwmon7/name", "amdgpu"),
+            ("rx/hwmon/hwmon7/power1_label", "SoC"),
+            ("rx/hwmon/hwmon7/power1_average", "10000000"),
+            ("rx/hwmon/hwmon7/power1_cap_min", "93000000"),
+            ("rx/hwmon/hwmon7/power1_cap_max", "123000000"),
+        ]);
+        assert!(out.get("rx.power").unwrap().value.is_err());
+        assert_eq!(out.get("rx.cap_min").unwrap().numeric(), Some(93.));
+        assert_eq!(out.get("rx.cap_max").unwrap().numeric(), Some(123.));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 mod activation;
 mod model;
 mod readings;
-mod telemetry;
+use fa617nt_telemetry as telemetry;
 mod tray;
 mod ui;
 
@@ -42,7 +42,7 @@ fn main() -> iced::Result {
                 launch,
                 ..App::default()
             };
-            app.session.telemetry.mode = mode.clone();
+            app.session.telemetry = telemetry::Feed::new(mode.clone());
             app
         },
         App::update,
@@ -82,6 +82,8 @@ enum Message {
     Start,
     Redraw,
     Rate(u8),
+    RefreshAsus,
+    RefreshGraphics,
     Sources(Surface),
     Navigate(Surface, Page),
     ToggleQuick,
@@ -183,9 +185,17 @@ impl App {
                     Launch::Main => Surface::Main,
                     Launch::Quick => Surface::Quick,
                 });
-                return Task::batch([open, self.session.telemetry.start(self.demand())]);
+                let acquisition = self
+                    .session
+                    .telemetry
+                    .start(self.demand())
+                    .map(|worker| Task::perform(worker, |()| Message::Redraw))
+                    .unwrap_or_else(Task::none);
+                return Task::batch([open, acquisition]);
             }
             Redraw => {}
+            RefreshAsus => self.session.telemetry.refresh_platform(),
+            RefreshGraphics => self.session.telemetry.refresh_graphics(),
             Rate(hz) => self.session.hz = hz.clamp(1, 5),
             Sources(Surface::Quick) => self.quick.sources = !self.quick.sources,
             Sources(Surface::Main) => self.main.sources = !self.main.sources,

@@ -1,10 +1,12 @@
-//! FA617NT ASUS platform and DRM readback. No OS power mode or write interface.
-use super::{Batch, DGPU, IGPU, Scan};
+//! Read-only FA617NT platform telemetry and firmware mode sequencing.
+use super::{Batch, Scan};
 
 const ASUS: &str = "/sys/devices/platform/asus-nb-wmi";
 const HWMON: &str = "/sys/devices/platform/asus-nb-wmi/hwmon";
 const HWMON_PATTERN: &str = "/sys/devices/platform/asus-nb-wmi/hwmon/hwmon*";
 const KEYBOARD: &str = "/sys/devices/platform/asus-nb-wmi/leds/asus::kbd_backlight";
+const EFIVARS: &str = "/sys/firmware/efi/efivars";
+const SAG_PREFIX: &str = "AsusAmdAaSag-";
 const FANS: [(u8, &str, &str); 2] = [(1, "cpu", "CPU"), (2, "gpu", "GPU")];
 
 fn numbered(name: &str, prefix: &str) -> bool {
@@ -20,15 +22,102 @@ fn bounded(scan: &Scan, path: &str, max: u64) -> Result<f64, String> {
     Ok(n as f64)
 }
 
-pub(super) fn startup(scan: &Scan, out: &mut Batch) {
-    let path = format!("{ASUS}/gpu_mux_mode");
-    out.number(
-        "asus.mux",
-        "Startup MUX (0 Ultimate, 1 Hybrid)",
-        &path,
-        "",
-        bounded(scan, &path, 1),
-    );
+/// ASUS firmware modes in (dgpu_disable, gpu_mux_mode) order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuMode {
+    Integrated,
+    Hybrid,
+    Ultimate,
+}
+
+/// One proposed firmware change. No device operations are performed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuStep {
+    pub target: GpuMode,
+    pub restart_required: bool,
+}
+
+impl GpuMode {
+    pub const ALL: [Self; 3] = [Self::Integrated, Self::Hybrid, Self::Ultimate];
+
+    pub fn pair(self) -> (u64, u64) {
+        match self {
+            Self::Integrated => (1, 1),
+            Self::Hybrid => (0, 1),
+            Self::Ultimate => (0, 0),
+        }
+    }
+
+    pub fn from_pair(dgpu_disable: u64, gpu_mux_mode: u64) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.pair() == (dgpu_disable, gpu_mux_mode))
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Integrated => "Integrated",
+            Self::Hybrid => "Hybrid",
+            Self::Ultimate => "Ultimate",
+        }
+    }
+
+    /// Start from a freshly confirmed pair. Change only one firmware value
+    /// per step, passing through Hybrid between Integrated and Ultimate.
+    pub fn next_step(self, destination: Self) -> Option<GpuStep> {
+        if self == destination {
+            return None;
+        }
+        let target = if self == Self::Hybrid {
+            destination
+        } else {
+            Self::Hybrid
+        };
+        Some(GpuStep {
+            target,
+            restart_required: self.pair().1 != target.pair().1,
+        })
+    }
+}
+
+impl GpuStep {
+    /// Require fresh readback after the change (after reboot if required)
+    /// before planning another step. Stop on a missing or mismatched pair.
+    pub fn verify(self, readback: Option<GpuMode>) -> Result<GpuMode, &'static str> {
+        match readback {
+            Some(mode) if mode == self.target => Ok(mode),
+            Some(_) => Err("Unexpected GPU Mode"),
+            None => Err("Unknown GPU Mode"),
+        }
+    }
+}
+
+fn gpu_mode(scan: &Scan) -> Result<GpuMode, String> {
+    // Attempt both reads in this poll even if either value is unavailable.
+    let disabled = scan.integer(&format!("{ASUS}/dgpu_disable"));
+    let mux = scan.integer(&format!("{ASUS}/gpu_mux_mode"));
+    let disabled = disabled.map_err(|e| format!("dgpu_disable: {e}"))?;
+    let mux = mux.map_err(|e| format!("gpu_mux_mode: {e}"))?;
+    GpuMode::from_pair(disabled, mux)
+        .ok_or_else(|| format!("Unrecognized GPU firmware pair ({disabled}, {mux})"))
+}
+
+fn smart_access_graphics(scan: &Scan) -> Result<String, String> {
+    let mut vars = scan.list(EFIVARS)?.into_iter().filter(|file| {
+        file.strip_prefix(SAG_PREFIX)
+            .is_some_and(|suffix| !suffix.is_empty())
+    });
+    let file = vars.next().ok_or("Missing SAG variable")?;
+    if vars.next().is_some() {
+        return Err("Ambiguous SAG variables".into());
+    }
+    // efivarfs prepends four attribute bytes to the value.
+    match scan.bytes(&format!("{EFIVARS}/{file}"))?.get(4) {
+        Some(0) => Ok("Off".into()),
+        Some(1) => Ok("On".into()),
+        Some(_) => Err("Invalid SAG value".into()),
+        None => Err("Truncated SAG variable".into()),
+    }
 }
 
 // ASUS exposes the tachometers and the firmware tables on separate hwmon
@@ -133,63 +222,32 @@ pub(super) fn cooling(scan: &Scan, out: &mut Batch) {
     }
 }
 
-// Check *both* devices even if startup MUX or the other connector is unreadable.
-// boot_vga, dGPU disable and SAG are not evidence of current display ownership.
-fn panel_owner(scan: &Scan) -> Result<String, String> {
-    let mut active = Vec::new();
-    let mut uncertain = false;
-    for (device, name) in [(IGPU, "Radeon 680M"), (DGPU, "RX 7700S")] {
-        let drm = format!("{device}/drm");
-        let Ok(cards) = scan.list(&drm) else {
-            uncertain = true;
-            continue;
-        };
-        for card in cards.iter().filter(|c| numbered(c, "card")) {
-            let root = format!("{drm}/{card}");
-            let Ok(connectors) = scan.list(&root) else {
-                uncertain = true;
-                continue;
-            };
-            let prefix = format!("{card}-eDP-");
-            for connector in connectors.iter().filter(|c| numbered(c, &prefix)) {
-                let [status, enabled, dpms] = ["status", "enabled", "dpms"]
-                    .map(|field| scan.read(&format!("{root}/{connector}/{field}")));
-                match (status.as_deref(), enabled.as_deref(), dpms.as_deref()) {
-                    (Ok("connected"), Ok("enabled"), Ok("On")) => {
-                        let pci = device.rsplit('/').next().unwrap_or(device);
-                        active.push(format!("{name} · {pci}"));
-                    }
-                    (Ok("disconnected"), Ok("disabled"), Ok("Off" | "On"))
-                    | (Ok("connected"), Ok("disabled"), Ok("Off")) => {}
-                    _ => uncertain = true,
-                }
-            }
-        }
-    }
-    if uncertain {
-        return Err("Unknown panel owner · incomplete or inconsistent eDP readings".into());
-    }
-    match active.as_slice() {
-        [owner] => Ok(owner.clone()),
-        [] => Err("Unknown panel owner · no active eDP connector".into()),
-        _ => Err("Unknown panel owner · multiple active eDP connectors".into()),
-    }
-}
-
 fn keyboard(scan: &Scan, out: &mut Batch) {
-    for (file, label) in [
-        ("brightness", "Keyboard brightness"),
-        ("max_brightness", "Maximum brightness"),
-    ] {
-        let path = format!("{KEYBOARD}/{file}");
-        out.number(
-            &format!("keyboard.{file}"),
-            label,
-            &path,
-            "",
-            bounded(scan, &path, 3),
-        );
-    }
+    let max_path = format!("{KEYBOARD}/max_brightness");
+    let max = scan.integer(&max_path);
+    let path = format!("{KEYBOARD}/brightness");
+    let brightness = scan.integer(&path).and_then(|value| {
+        if let Ok(limit) = &max
+            && value > *limit
+        {
+            return Err(format!("Brightness {value} exceeds device maximum {limit}"));
+        }
+        Ok(value as f64)
+    });
+    out.number(
+        "keyboard.brightness",
+        "Keyboard brightness",
+        &path,
+        "",
+        brightness,
+    );
+    out.number(
+        "keyboard.max_brightness",
+        "Maximum brightness",
+        &max_path,
+        "",
+        max.map(|n| n as f64),
+    );
     // Some firmware exposes this as a write-only command. Keep brightness
     // independent and never substitute a requested or saved effect.
     let path = format!("{KEYBOARD}/kbd_rgb_mode");
@@ -203,24 +261,9 @@ fn keyboard(scan: &Scan, out: &mut Batch) {
         }
     });
     for (i, key, label, valid) in [
-        (
-            0,
-            "persistence",
-            "Effect persistence (0 temporary, 1 saved)",
-            &[0u8, 1][..],
-        ),
-        (
-            1,
-            "effect",
-            "Keyboard effect (0 static, 1 breathing, 10 strobing)",
-            &[0, 1, 10][..],
-        ),
-        (
-            2,
-            "speed",
-            "Keyboard speed (0 slow, 1 medium, 2 fast)",
-            &[0, 1, 2][..],
-        ),
+        (0, "persistence", "Effect persistence", &[0u8, 1][..]),
+        (1, "effect", "Effect", &[0, 1, 10][..]),
+        (2, "speed", "Speed", &[0, 1, 2][..]),
     ] {
         let value = payload.as_ref().map_err(|s| s.clone()).and_then(|fields| {
             fields[i]
@@ -236,22 +279,25 @@ fn keyboard(scan: &Scan, out: &mut Batch) {
 
 pub(super) fn platform(scan: &Scan, out: &mut Batch) {
     out.text(
-        "asus.panel",
-        "Internal panel owner",
-        "DRM eDP · status, enabled, dpms",
-        panel_owner(scan),
+        "asus.gpu_mode",
+        "GPU Mode",
+        &format!("{ASUS}/{{dgpu_disable,gpu_mux_mode}}"),
+        gpu_mode(scan).map(|mode| mode.label().to_owned()),
     );
-    for (file, key, label) in [
-        (
-            "dgpu_disable",
-            "asus.rx_disabled",
-            "RX 7700S (0 enabled, 1 disabled)",
-        ),
-        ("panel_od", "asus.panel_od", "Panel overdrive (0 off, 1 on)"),
-    ] {
-        let path = format!("{ASUS}/{file}");
-        out.number(key, label, &path, "", bounded(scan, &path, 1));
-    }
+    out.text(
+        "asus.sag",
+        "Smart Access Graphics (BIOS)",
+        &format!("{EFIVARS}/{SAG_PREFIX}* · byte offset 4"),
+        smart_access_graphics(scan),
+    );
+    let path = format!("{ASUS}/panel_od");
+    out.number(
+        "asus.panel_od",
+        "Panel Overdrive",
+        &path,
+        "",
+        bounded(scan, &path, 1),
+    );
     keyboard(scan, out);
 }
 
@@ -316,42 +362,103 @@ mod tests {
         }
     }
 
+    const SAG: &str = "/sys/firmware/efi/efivars/AsusAmdAaSag-00000000-0000-0000-0000-000000000001";
+
     #[test]
-    fn live_panel_route_is_independent_of_mux_and_must_be_unique() {
-        let a = format!("{IGPU}/drm/card5/card5-eDP-1");
-        let b = format!("{DGPU}/drm/card2/card2-eDP-2");
-        for (first, second, expected) in [
-            ("enabled", "disabled", Some("Radeon 680M · 0000:78:00.0")),
-            ("disabled", "enabled", Some("RX 7700S · 0000:03:00.0")),
-            ("enabled", "enabled", None),
-            ("disabled", "disabled", None),
-            ("enabled", "unknown", None),
+    fn gpu_mode_reads_the_pair_each_poll_independently_of_sag() {
+        let disabled = format!("{ASUS}/dgpu_disable");
+        let mux = format!("{ASUS}/gpu_mux_mode");
+        for (d, m, expected) in [
+            ("1", "1", Some("Integrated")),
+            ("0", "1", Some("Hybrid")),
+            ("0", "0", Some("Ultimate")),
+            ("1", "0", None),
+            ("0", "2", None),
+            ("2", "1", None),
+            ("x", "0", None),
         ] {
-            let scan = Scan::fixture(&[
-                (&format!("{ASUS}/gpu_mux_mode"), "7"),
-                (&format!("{IGPU}/boot_vga"), "1"),
-                (&format!("{a}/status"), "connected"),
-                (&format!("{a}/enabled"), first),
-                (
-                    &format!("{a}/dpms"),
-                    if first == "enabled" { "On" } else { "Off" },
-                ),
-                (&format!("{b}/status"), "connected"),
-                (&format!("{b}/enabled"), second),
-                (
-                    &format!("{b}/dpms"),
-                    if second == "enabled" { "On" } else { "Off" },
-                ),
-            ]);
-            let mut out = Batch::default();
-            startup(&scan, &mut out);
-            platform(&scan, &mut out);
-            assert!(out.get("asus.mux").unwrap().value.is_err());
-            assert_eq!(
-                out.get("asus.panel").unwrap().value.as_ref().ok().cloned(),
-                expected.map(|s| Value::Text(s.into()))
-            );
+            for (bytes, status) in [
+                ("\x01\0\0\0\0\x01", Some("Off")),
+                ("\0\0\0\0\x01\0", Some("On")),
+                ("\x07\0\0\0\x02", None),
+                ("\x07\0\0\0", None),
+            ] {
+                let scan = Scan::fixture(&[(&disabled, d), (&mux, m), (SAG, bytes)]);
+                let mut out = Batch::default();
+                platform(&scan, &mut out);
+                for (key, value) in [("asus.gpu_mode", expected), ("asus.sag", status)] {
+                    assert_eq!(
+                        out.get(key).unwrap().value.as_ref().ok().cloned(),
+                        value.map(|s| Value::Text(s.into()))
+                    );
+                }
+                for path in [&disabled[..], &mux[..], SAG] {
+                    assert_eq!(scan.calls(path), 1);
+                }
+            }
         }
+        for present in [&disabled, &mux] {
+            let scan = Scan::fixture(&[(present, "1")]);
+            assert!(gpu_mode(&scan).is_err());
+            assert_eq!(scan.calls(&disabled), 1);
+            assert_eq!(scan.calls(&mux), 1);
+        }
+    }
+
+    #[test]
+    fn missing_and_ambiguous_sag_are_never_guessed() {
+        assert!(smart_access_graphics(&Scan::fixture(&[])).is_err());
+        let second = format!("{EFIVARS}/{SAG_PREFIX}00000000-0000-0000-0000-000000000002");
+        let scan = Scan::fixture(&[(SAG, "\x07\0\0\0\x01"), (&second, "\x07\0\0\0\0")]);
+        assert!(smart_access_graphics(&scan).is_err());
+        assert_eq!(scan.calls(SAG), 0);
+        assert_eq!(scan.calls(&second), 0);
+    }
+
+    #[test]
+    fn transitions_verify_hybrid_and_require_restart_only_for_mux_changes() {
+        use GpuMode::*;
+        for source in [Integrated, Hybrid, Ultimate] {
+            assert_eq!(source.next_step(source), None);
+        }
+        for (from, to, expected) in [
+            (Integrated, Hybrid, vec![(Hybrid, false)]),
+            (Hybrid, Integrated, vec![(Integrated, false)]),
+            (Hybrid, Ultimate, vec![(Ultimate, true)]),
+            (Ultimate, Hybrid, vec![(Hybrid, true)]),
+            (
+                Ultimate,
+                Integrated,
+                vec![(Hybrid, true), (Integrated, false)],
+            ),
+            (
+                Integrated,
+                Ultimate,
+                vec![(Hybrid, false), (Ultimate, true)],
+            ),
+        ] {
+            let mut confirmed = from;
+            for (mode, restart) in expected {
+                let step = confirmed.next_step(to).unwrap();
+                assert_eq!(step.target, mode);
+                assert_eq!(step.restart_required, restart);
+                assert!(step.verify(None).is_err());
+                assert!(step.verify(Some(confirmed)).is_err());
+                let (d, m) = mode.pair();
+                confirmed = step.verify(GpuMode::from_pair(d, m)).unwrap();
+            }
+            assert_eq!(confirmed, to);
+        }
+    }
+
+    #[test]
+    fn keyboard_brightness_uses_the_reported_maximum() {
+        let max = format!("{KEYBOARD}/max_brightness");
+        let current = format!("{KEYBOARD}/brightness");
+        let mut out = Batch::default();
+        keyboard(&Scan::fixture(&[(&max, "2"), (&current, "3")]), &mut out);
+        expect(&out, "keyboard.max_brightness", 2.0);
+        assert!(out.get("keyboard.brightness").unwrap().value.is_err());
     }
 
     #[test]
@@ -365,10 +472,8 @@ mod tests {
             (&format!("{KEYBOARD}/max_brightness"), "3"),
             (&format!("{KEYBOARD}/kbd_rgb_mode"), "0 10 0 0 0 2"),
         ]);
-        startup(&scan, &mut out);
         platform(&scan, &mut out);
-        expect(&out, "asus.mux", 0.0);
-        expect(&out, "asus.rx_disabled", 1.0);
+        assert!(out.get("asus.gpu_mode").unwrap().value.is_err());
         assert!(out.get("asus.panel_od").unwrap().value.is_err());
         expect(&out, "keyboard.brightness", 0.0);
         expect(&out, "keyboard.effect", 10.0);
