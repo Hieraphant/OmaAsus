@@ -22,7 +22,7 @@ add_custom_target(telemetry
     COMMAND "${CARGO}" build ${CARGO_ARGS} ${RUST_FLAGS}
     BYPRODUCTS "${RUST_LIB}" VERBATIM)
 
-add_library(harness STATIC desktop/launcher.h desktop/profiles.cpp desktop/session.cpp desktop/plasma.cpp)
+add_library(harness STATIC desktop/launcher.h desktop/profiles.cpp desktop/execution.cpp desktop/simulateddevice.cpp desktop/session.cpp desktop/plasma.cpp)
 add_dependencies(harness telemetry)
 target_include_directories(harness PUBLIC desktop core)
 target_link_libraries(harness PUBLIC Qt6::Quick Qt6::Widgets Qt6::DBus
@@ -52,7 +52,7 @@ function(add_surface target main)
     qt_add_resources(${target} embedded PREFIX "/" FILES
         qml/Shell.qml qml/Palette.qml qml/qmldir qml/JadeButton.qml
         qml/Choice.qml qml/RangeRow.qml qml/Trend.qml qml/Dashboard.qml qml/History.qml qml/Readings.js
-        qml/Card.qml qml/Note.qml qml/Metric.qml qml/Actions.qml qml/Pick.qml qml/Input.qml
+        qml/Card.qml qml/Note.qml qml/Metric.qml qml/Actions.qml qml/ExecutionStatus.qml qml/Pick.qml qml/Input.qml
         qml/Requests.js qml/Processor.qml qml/Power.qml qml/Graphics.qml
         qml/Cooling.qml qml/Curve.qml qml/Asus.qml
         qml/Setup.qml qml/SavedRows.qml qml/ProfilePanel.qml qml/Settings.qml qml/QuickSettings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
@@ -63,6 +63,10 @@ endfunction()
 add_surface(omaasus-qt desktop/main.cpp)
 if(BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    # Loaded only by the isolated virtual benchmark, never installed.
+    add_library(qhframe MODULE tests/observe.cpp)
+    target_link_libraries(qhframe PRIVATE Qt6::Quick)
+    set_target_properties(qhframe PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/generic")
     add_executable(profiles-test tests/profiles.cpp)
     target_link_libraries(profiles-test PRIVATE harness Qt6::Test)
     add_test(NAME profiles COMMAND profiles-test)

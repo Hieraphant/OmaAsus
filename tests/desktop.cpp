@@ -219,6 +219,112 @@ private slots:
         QTRY_VERIFY(!quick->isVisible());
     }
 
+    void execution()
+    {
+        auto *run = session.execution();
+        auto *book = session.book();
+        auto *main = session.mainWindow();
+        auto *quick = session.quickWindow();
+        session.toggleQuick();
+        QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
+        auto open = [main, quick](int page) {
+            main->setProperty("page", page);
+            quick->setProperty("page", page);
+            QCoreApplication::processEvents();
+        };
+        auto press = [](QQuickWindow *win, const QString &id) {
+            auto *button = item(win, id);
+            return button && button->isVisible() && button->isEnabled()
+                && QMetaObject::invokeMethod(button, "clicked");
+        };
+        auto value = [&](const QString &key) { return session.readings().value(key).toMap().value("value"); };
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        open(0);
+        QVERIFY(press(quick, "profile-0"));
+        QTRY_VERIFY(!run->busy());
+        QCOMPARE(book->active(), 0);
+        const int initial = run->commands();
+        QVERIFY(press(quick, "os-mode-2"));
+        QCOMPARE(book->active(), 0);
+        QCOMPARE(run->commands(), initial + 1);
+
+        open(1);
+        QVERIFY(press(quick, "cpu-boost-0"));
+        book->edit("power", "slow", "35.875");
+        run->setScenario(SimulatedDevice::Partial);
+        QVERIFY(press(main, "cpu-apply"));
+        QVERIFY(run->busy());
+        QTRY_VERIFY_WITH_TIMEOUT(run->retryable(), 15000);
+        QVERIFY(item(quick, "lastApply")->property("text").toString().contains("failed"));
+        run->setScenario(SimulatedDevice::Normal);
+        QVERIFY(press(quick, "retry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("cpu.core.15.boost").toInt(), 0);
+        QVERIFY(press(main, "cpu-save"));
+        QVERIFY(press(quick, "power-apply"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("apu.slow.limit").toDouble(), 35.875);
+        QVERIFY(press(main, "power-save"));
+        open(2);
+        const QString pci = "0000:03:00.0";
+        book->edit(pci, "mode", "high");
+        book->edit(pci, "cap", "107");
+        run->setScenario(SimulatedDevice::WrongSensor);
+        QVERIFY(!item(quick, "rx-cap")->isEnabled());
+        QVERIFY(press(quick, pci + "-apply"));
+        QTRY_VERIFY_WITH_TIMEOUT(run->retryable(), 10000);
+        QCOMPARE(value("rx.mode").toString(), "high");
+        run->setScenario(SimulatedDevice::Normal);
+        QVERIFY(press(main, "retry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("rx.cap").toInt(), 107);
+        QVERIFY(press(main, pci + "-save"));
+        open(3);
+        run->setScenario(SimulatedDevice::FanFailure);
+        QVERIFY(press(quick, "fan-mode-1"));
+        QVERIFY(press(main, "preset-1"));
+        QTRY_VERIFY_WITH_TIMEOUT(run->retryable(), 10000);
+        QVERIFY(book->current().contains("fan.cpu"));
+        run->setScenario(SimulatedDevice::Normal);
+        QVERIFY(press(quick, "retry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("fan.cpu.mode").toString(), "Custom (1)");
+
+        open(4);
+        QVERIFY(press(quick, "gpuMode-2"));
+        QVERIFY(press(main, "applyMode"));
+        QTRY_VERIFY_WITH_TIMEOUT(run->restart(), 10000);
+        QCOMPARE(value("asus.gpu_mode").toString(), "Hybrid");
+        QVERIFY(press(quick, "simulateRestart"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("asus.gpu_mode").toString(), "Ultimate");
+        QVERIFY(press(main, "effect-2"));
+        QVERIFY(press(quick, "speed-0"));
+        QVERIFY(press(main, "overdrive-1"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(value("keyboard.effect").toInt(), 10);
+        QCOMPARE(value("keyboard.speed").toInt(), 0);
+        QCOMPARE(value("asus.panel_od").toInt(), 1);
+        open(5);
+        QVERIFY(press(quick, "quickAutomation"));
+        QVERIFY(press(main, "reapply"));
+        run->setScenario(SimulatedDevice::Partial);
+        QVERIFY(press(quick, "resume"));
+        QTRY_VERIFY_WITH_TIMEOUT(run->retryable(), 10000);
+        QVERIFY2(run->summary().contains("mismatched"), qPrintable(run->details().join(" ")));
+        QCOMPARE(item(main, "lastApply")->property("text"), item(quick, "lastApply")->property("text"));
+        const int before = run->commands();
+        run->setScenario(SimulatedDevice::Normal);
+        QVERIFY(press(main, "retry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!run->busy(), 10000);
+        QCOMPARE(run->commands(), before + 4); // Boost, slow PPT, RX mode and cap only.
+        QVERIFY(!run->retryable());
+        QCOMPARE(value("apu.slow.limit").toDouble(), 35.875);
+        QCOMPARE(value("asus.gpu_mode").toString(), "Ultimate");
+        session.toggleQuick();
+        QTRY_VERIFY(!quick->isVisible());
+    }
+
     void shortcuts()
     {
         if (!session.shortcutAvailable()) {

@@ -170,3 +170,75 @@ PID, Quick at (1224, 16) with size 560 × 1040, a successful guest marker
 and a clean QEMU exit before creating the new file. Compare its digest
 with `QHFRAME` and inspect both windows. This does not test the Plasma
 panel, monitor hardware or native input delivery.
+
+## Reproduce the QH-08 execution and timing checks
+
+The ordinary desktop suite now includes `Desktop::execution()`. It invokes
+Main and Quick controls against the same simulation and checks CPU failure,
+cross-window Retry, readback, a misidentified power sensor, a rejected fan
+curve, a simulated MUX restart, lighting, automation and partial failure.
+It asserts the exact number of reissued commands. The 1280 × 800 launcher,
+shortcut, placement and tray suite remains separate from the measurement
+and capture boots below.
+
+Use the same trusted release build with tests enabled, staged libraries,
+kernel and Xvfb input as in the capture procedure. Use a fresh work
+directory for outputs. The example assumes `build`, `stage`, `extra`,
+`work` and `kernel` are already set. A further runtime stage can be
+supplied as another `--stage` argument.
+
+```sh
+run_tcg_release() {
+    TMPDIR="$work" timeout -k 10s 1800s python3 -Bu tests/tcg/run.py "$build" \
+        --stage "$stage" --stage "$extra" --kernel "$kernel" "$@"
+}
+
+run_tcg_release --benchmark full >"$work/measurements.txt" 2>&1
+python3 -B tests/tcg/report.py "$work/measurements.txt"
+run_tcg_release --gallery "$work/screens" >"$work/screens.txt" 2>&1
+sha256sum "$work/screens/"*.png
+```
+
+- `--benchmark sync` runs the shorter six-phase timing test with one launch.
+  For a historical comparison, place the earlier executable and matching
+  desktop test in a separate build directory with the current
+  `generic/libqhframe.so`. The old session lacks the new acquisition stamp.
+  The observer estimates it at publication using CPU Tctl age.
+- `--benchmark full` measures five independent process starts in one guest.
+  Start is the monotonic timestamp immediately before process creation.
+  The first Main `frameSwapped` ends startup. The fifth process remains
+  running for all four states. Each state settles for four seconds, then the
+  guest checks both exposure flags, dimensions and shared rate. Baseline
+  plus 60 timed reads yield 60 CPU intervals and 60 PSS observations.
+  CPU is process user plus system tick deltas divided by clock ticks per
+  second and actual elapsed time. One fully used vCPU is 100%. Peak is
+  the largest interval average. PSS uses the same process's
+  `smaps_rollup` in KiB divided by 1024. Exclude KWin, Xvfb and host QEMU.
+- The [Qt observer](../observe.cpp) is a test-only generic plugin loaded by
+  the guest with `-plugin qhframe`. It refuses a non-simulation source.
+  It uses Qt Quick software rendering with the basic render loop,
+  KWin Wayland QPainter and an Xvfb-backed 1800 × 1080 output. No application
+  X11 connection is used. The Main client is 1100 × 700. With Qt decoration
+  KWin sees 1106 × 733 at (16, 16). Quick is 460 × 510 at (1324, 16).
+- During timing, `1 2 5` select Dashboard rates and `a p z` select
+  Processor at 1, 2 and 5 Hz. Each measured interval is 15 seconds after
+  settling. The observer reads the bound labels at scene synchronization
+  and records their UTF-8 bytes in hex at the first swap of a native sample.
+  Dashboard checks Tctl and CPU load. Processor checks APU fast PPT and
+  native package power. Quick scrolls to show the APU readings. Sampling
+  times refer to native data. The independent APU snapshot can be older.
+  A label can be below the fold at these sizes.
+- [report.py](report.py) joins by phase and native sample number. It uses
+  the publication time to choose samples in each interval, including their
+  swaps just after the boundary. It reports both surface counts, paired
+  samples, differing labels, native acquisition to swap and absolute swap
+  separation. Age has millisecond resolution. A swap is the Qt presentation
+  boundary. This test cannot timestamp compositor scanout. The feed may
+  coalesce native samples under load. The requested Hz and the number
+  of rendered frames per second are different quantities.
+- `--gallery` runs a separate release instance at 2 Hz. The plugin changes
+  pages and uses the simulated editors. The guest captures the whole
+  composited display for six pages, partial failure, selective recovery and
+  a scrolled Processor comparison. All nine frames must arrive in order and
+  match their guest SHA-256 digests. The host writes the PNGs only after
+  a successful guest exit and geometry check.

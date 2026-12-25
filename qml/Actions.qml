@@ -8,6 +8,8 @@ Flow {
     required property var session
     required property string group
     property bool valid: true
+    property bool canApply: valid
+    property bool allowMode: true
     property bool modeOnly: false
     property bool reload: false
     property bool extraLoad: false
@@ -17,7 +19,12 @@ Flow {
     Layout.minimumWidth: 0
     Layout.preferredWidth: 1
     spacing: 6
-    JadeButton { text: "Apply"; objectName: root.group + "-apply"; enabled: false }
+    JadeButton {
+        text: "Apply"
+        objectName: root.group + "-apply"
+        enabled: root.canApply && root.session.execution.enabled && !root.session.execution.busy
+        onClicked: root.session.execution.apply(root.group)
+    }
     JadeButton {
         objectName: root.group + "-reset"
         text: root.clearLabel
@@ -27,7 +34,7 @@ Flow {
         objectName: root.group + "-save"
         text: root.modeOnly ? "Save mode only" : "Save to profile"
         enabled: root.valid
-        onClicked: root.session.book.save(root.group, root.modeOnly, root.allowEpp)
+        onClicked: root.session.book.save(root.group, root.modeOnly, root.allowEpp, root.allowMode)
     }
     JadeButton {
         visible: root.extraLoad

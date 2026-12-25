@@ -2,6 +2,9 @@
 
 #include "telemetry.h"
 #include "profiles.h"
+#include "execution.h"
+#include <QElapsedTimer>
+#include <QSet>
 #include <QAction>
 #include <memory>
 #include <QMenu>
@@ -16,15 +19,16 @@ class QQuickWindow;
 // QML page selection stays local to each window.
 class Session final : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantMap readings READ readings NOTIFY sampled)
+    Q_PROPERTY(QJSValue readings READ qmlReadings NOTIFY sampled)
     Q_PROPERTY(QVariantMap report READ report NOTIFY sampled)
-    Q_PROPERTY(QVariantMap traces READ traces NOTIFY tracesChanged)
+    Q_PROPERTY(QJSValue traces READ qmlTraces NOTIFY tracesChanged)
     Q_PROPERTY(QVariantMap routes READ routes NOTIFY routesChanged)
     Q_PROPERTY(QString sourceName READ sourceName CONSTANT)
     Q_PROPERTY(int rate READ rate WRITE setRate NOTIFY settingsChanged)
     Q_PROPERTY(int profile READ profile WRITE setProfile NOTIFY settingsChanged)
     Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY settingsChanged)
     Q_PROPERTY(QStringList profiles READ profiles NOTIFY settingsChanged)
+    Q_PROPERTY(Execution *execution READ execution CONSTANT)
     Q_PROPERTY(Profiles *book READ book CONSTANT)
     Q_PROPERTY(QString modePreview READ modePreview NOTIFY previewChanged)
     Q_PROPERTY(int edge READ edge WRITE setEdge NOTIFY layoutChanged)
@@ -39,11 +43,13 @@ class Session final : public QObject {
     Q_PROPERTY(bool trayAvailable READ trayAvailable NOTIFY trayChanged)
 
 public:
-    explicit Session(bool live = false, const QString &fixture = {});
+    explicit Session(bool live = false, const QString &fixture = {}, const QString &simulationDir = {});
     ~Session() override;
     bool load();
     QQuickWindow *mainWindow() const { return m_main; }
     QQuickWindow *quickWindow() const { return m_quick; }
+    QJSValue qmlReadings() const { return m_qmlReadings; }
+    QJSValue qmlTraces() const { return m_qmlTraces; }
     QVariantMap readings() const { return m_readings; }
     QVariantMap report() const { return m_report; }
     QVariantMap traces() const { return m_traces; }
@@ -57,6 +63,8 @@ public:
     void setBrightness(int value);
     QStringList profiles() const { return m_book.names(); }
 
+    Execution *execution() { return &m_execution; }
+    Q_INVOKABLE void confirmMode();
     Profiles *book() { return &m_book; }
     QString modePreview() const { return m_preview; }
     Q_INVOKABLE void previewMode(int target);
@@ -102,6 +110,7 @@ private slots:
 
 private:
     void present();
+    void setReadings(QVariantMap fields);
     void updateLayout(int &target, int value);
     void fitQuick();
     void configureTray();
@@ -110,6 +119,12 @@ private:
     std::unique_ptr<FeedHandle, decltype(&feed_close)> m_feed;
     const QString m_sourceName;
     Profiles m_book;
+    Execution m_execution;
+    int m_target = -1, m_waitMask = 0;
+    quint64 m_generation = 0;
+    QElapsedTimer m_swaps;
+    QSet<qint64> m_rxGaps;
+    qint64 m_lastRx = -1;
     QString m_preview, m_startMode;
     int m_rate = 2;
     QVariantMap m_panelGeometry;
@@ -122,5 +137,6 @@ private:
     QKeySequence m_key;
     bool m_canBind = false, m_hasTray = false;
     QQuickWindow *m_main = nullptr, *m_quick = nullptr;
+    QJSValue m_qmlReadings, m_qmlTraces;
     QQmlApplicationEngine m_engine;
 };

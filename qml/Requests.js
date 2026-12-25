@@ -15,9 +15,12 @@ const power = [
     ["edc_soc","SoC EDC","A"], ["prochot","PROCHOT","raw"]
 ]
 function fresh(field) {
-    return field && !field.stale && !field.error ? field.value : undefined
+    return field && !field.sleeping && !field.stale && !field.error ? field.value : undefined
 }
 function capError(readings, text) {
+    if (fresh(readings["rx.power_label"]) !== "PPT")
+        return "RX power sensor is unverified. Raw caps are diagnostic only."
+    if (!fresh(readings["rx.cap_range"])) return "Both current RX limits are required."
     const lo = fresh(readings["rx.cap_min"]), hi = fresh(readings["rx.cap_max"])
     if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi < lo || Math.ceil(lo) > Math.floor(hi))
         return "Both current RX limits are required."

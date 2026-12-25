@@ -84,7 +84,8 @@ Window {
                     Text {
                         objectName: "helperStatus"
                         readonly property var helper: root.session.readings["system.helper"]
-                        text: "Helper · " + (helper?.stale ? "Stale" : (helper?.value ?? "Unknown"))
+                        text: "Helper · " + (helper?.stale ? "Stale"
+                              : helper?.value === "Ready (simulated)" ? "Ready" : (helper?.value ?? "Unknown"))
                         textFormat: Text.PlainText
                         Layout.maximumWidth: root.compact ? 115 : 160
                         elide: Text.ElideRight

@@ -7,6 +7,7 @@ import "Readings.js" as R
 Card {
     id: root
     required property var session
+    readonly property var run: session.execution
     readonly property var reading: session.readings["system.helper"]
     // Wait for the feed's next non-activating bus query. Display ticks alone
     // do not constitute a completed re-check.
@@ -30,7 +31,9 @@ Card {
             : (root.requested >= 0 ? "Re-checked  ·  " : "Checked  ·  ") + R.age(root.reading?.age)
     }
     Note {
-        text: "Monitoring and local drafts are available. Hardware actions are inactive."
+        text: !root.run.enabled ? "Monitoring and local drafts only."
+            : root.run.scenario === 1 ? "Simulated helper offline. Retry after recovery. OS mode remains separate."
+            : "Simulated writes and readback only. No hardware access."
         color: Jade.amber
     }
     JadeButton {
@@ -54,6 +57,14 @@ Card {
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Jade.line }
     Note { text: "Profile automation"; color: Jade.text; font.weight: Font.DemiBold }
+    Pick {
+        objectName: "scenario"
+        visible: root.run.enabled
+        caption: "Simulated device conditions"
+        model: root.run.scenarios
+        currentIndex: root.run.scenario
+        onActivated: i => root.run.scenario = i
+    }
     Repeater {
         model: ["Apply once at startup","Reapply on resume or charger change"]
         RowLayout {
@@ -61,8 +72,29 @@ Card {
             required property string modelData
             Layout.fillWidth: true
             Note { text: automation.modelData }
-            JadeButton { text: "Off"; enabled: false; implicitHeight: 28 }
+            required property int index
+            JadeButton {
+                objectName: automation.index ? "reapply" : "startup"
+                text: selected ? "On" : "Off"
+                selected: automation.index ? root.run.automatic : root.run.startup
+                enabled: root.run.enabled
+                implicitHeight: 28
+                onClicked: {
+                    if (automation.index) root.run.automatic = !selected
+                    else root.run.startup = !selected
+                }
+            }
         }
+    }
+    Note {
+        visible: root.run.enabled && !root.session.book.path
+        text: "Session only. Use --simulation-dir with a test directory to retain startup preferences and profiles."
+    }
+    RowLayout {
+        visible: root.run.enabled
+        enabled: root.run.automatic
+        JadeButton { objectName: "resume"; text: "Simulate resume"; onClicked: root.run.eventTrigger(false) }
+        JadeButton { objectName: "charger"; text: "Charger change"; onClicked: root.run.eventTrigger(true) }
     }
     Note { text: "Manual OS power mode on Quick Dashboard stays independent of app profiles." }
 }

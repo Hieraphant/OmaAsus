@@ -3,10 +3,11 @@
 This branch is a desktop experiment for the ASUS TUF A16 FA617NT on Plasma 6. Run it alongside the Iced work without installing a helper or replacing the working application. The binary, session bus name and shortcut action have their own identities.
 
 **Simulation is the default.** The main window and Quick share one
-[Ground-Master H005 feed](https://github.com/Hieraphant/OmaAsus/tree/a18b575a47cca95650680072ace50d35c5164a2b/Development-and-Tracking/Latest-Build/telemetry).
+[Ground-Master H007 feed](https://github.com/Hieraphant/OmaAsus/tree/11f00e112f3ea421afbaf8998b04170e0ebf564f/Development-and-Tracking/Latest-Build/telemetry).
 Rust owns the read-only collectors, scheduling, cache, history and page sections.
 The [Qt bridge](core/src/lib.rs) passes complete snapshots to one desktop session.
-In simulation and fixture mode, profiles and drafts last until Quit.
+Default simulation and fixtures keep profiles in memory. Simulated execution
+uses an in-memory device model. Fixtures and live collection disable execution.
 The application has no hardware writer. An explicitly assigned Plasma shortcut
 can persist through the desktop.
 
@@ -17,9 +18,10 @@ session bus forwards the window action to the existing process.
 
 | Launch option | Data source |
 | --- | --- |
-| No source option | H005 synthetic files through the shared parsers. |
+| No source option | H007 synthetic files through the shared parsers. |
+| `--simulation-dir /path/to/test-directory` | Simulated devices with isolated `profiles-v1.json` and `simulation.ini` in an existing writable directory. |
 | `--fixture /path/to/tree` | A local directory containing captured `sys/`, `proc/`, `services/` and `ryzenadj.txt` inputs. Missing inputs stay unavailable. |
-| `--read-only` | Explicit live collection. H005 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
+| `--read-only` | Explicit live collection. H007 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
 
 Use simulation or a fixture for unprivileged testing. The [installation baseline](Install-Build-Directions/Installed-Software.md#ryzenadj)
 installs `/usr/local/bin/ryzenadj` as root with mode `4755`. Live collection calls
@@ -31,40 +33,59 @@ The two offline modes avoid the live collectors. No fixture directory is bundled
 The [window tests](tests/smoke.cpp) construct temporary examples including binary
 firmware data. The source label and helper status are separate in both windows.
 **Sources** reveals the source, age and any read failure. **Refresh** on Graphics
-or ASUS asks H005 for the corresponding details on its next native poll.
+or ASUS asks H007 for the corresponding details on its next native poll.
 Settings → **Re-check** refreshes inventory and service ownership together
 without starting any services.
 
 ## Try the profile editors
 
 Every page is available in both windows. Their tabs and expanded details are
-independent. Both edit the same active profile. Hardware actions, automatic
-reapplication, Retry and manual OS mode remain inactive. Save merges explicit
-edits into the profile. Use Clear beside a saved row to remove that setting.
+independent. Both edit the same active profile. In simulation, Apply sends a
+request to the virtual device. Details lists readback and failure reasons.
+Save merges explicit edits into the profile. Use Clear beside a saved row to remove that setting.
 Quick offers the everyday controls and a shortcut to full management in Main.
 
 - **Processor** keeps CPU requests separate from 15 power and thermal inputs.
   Choose Powersave before editing EPP. Performance retains dormant preferences.
-  Revert affects CPU only. Clear draft
+  Apply sends changed CPU fields only. The next Save uses the verified subset.
+  Power Apply executes the selected behavior before the filled numeric fields.
+  Behavior commands and PROCHOT have no trustworthy readback. Revert affects CPU only. Clear draft
   empties the power inputs and behavior choice. Load profile draft restores them.
 - **Graphics** keeps one request per PCI address. A blank RX cap or Unmanaged
   mode keeps any previously saved value. Enter whole watts within the two
-  fresh bounds. Save mode only leaves an invalid cap in the editor and the
+  fresh bounds on a verified PPT channel. Unidentified channels retain diagnostic
+  cap readings. Save mode only leaves an invalid cap in the editor and the
   saved cap untouched. Expand a card to
   inspect PCIe, memory, thresholds or driver tables.
 - **Cooling** saves a preset or released point to the selected fan in the active
   profile. Choose Custom to edit. Auto retains the last custom curve. Both
   windows share one curve undo per profile and fan. Drag a point or select
-  a point and use the arrow keys. PWM is a
-  preview. The firmware table and observed RPM continue to come from the feed.
+  a point and use the arrow keys. Release and presets save first, then queue
+  a simulated update. The current table and RPM come from the feed.
 - **ASUS** previews the steps for a manual GPU Mode change. The selection
-  follows the confirmed pair. Edit keyboard brightness, effect and speed
-  independently. Effect Off stops animation. Brightness Off is separate.
+  follows the confirmed pair. Confirm a target and use Simulate restart
+  at a MUX boundary to verify the pair before continuing. Panel Overdrive
+  and lighting changes take effect immediately in simulation. Effect Off stops animation. Brightness Off is separate.
   Save to profile records only explicitly edited selections.
 - **Settings** lets you inspect a profile without activating it. Enter a name
-  before New, Duplicate or Rename. Activate changes the local selection. Clear
+  before New, Duplicate or Rename. Activate applies only saved requests in simulation. Clear
   removes a saved override or all overrides, preserves drafts and offers Undo.
   The default is the local fallback when deleting an active profile.
+
+## Reproduce a partial failure
+
+1. Start the release in simulation. Save a boost change, Slow PPT and an RX cap
+   of 107 W. A power behavior selection adds a write-only request.
+2. In Settings, choose the scenario with a boost failure, slow PPT mismatch and
+   sleeping RX. Activate that profile. Expand Details from either window.
+3. Select Normal. Retry from the other window. Only affected, retriable requests
+   run again. Clearing a saved request before Retry excludes it. An OS mode
+   click in Quick sends one independent, untracked simulated request.
+4. For startup testing, launch with `--simulation-dir` and a fresh test directory.
+   Save a profile, make it the default, enable startup, quit and relaunch with
+   that directory. Resume and charger changes use the separate automation
+   switch and explicit simulation buttons. Both options default off. Without
+   that directory no startup preference survives exit.
 
 In live read-only mode, explicit profile saves and the default are stored under
 the Qt application config directory in `profiles-v1.json` using atomic file
@@ -99,7 +120,7 @@ ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
 "$HOME/OmaAsus-Qt/build/omaasus-qt"
 ```
 
-For an existing checkout, follow [Update](Install-Build-Directions/Current/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake builds a Rust static library. Cargo fetches the pinned H005 revision and its crates on the first build unless already cached. No second checkout or Iced installation is needed. Cargo may refresh its lockfile. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
+For an existing checkout, follow [Update](Install-Build-Directions/Current/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake builds a Rust static library. Cargo fetches the pinned H007 revision and its crates on the first build unless already cached. No second checkout or Iced installation is needed. Cargo may refresh its lockfile. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
 
 The command above requires both KDE adapters. For a plain Qt comparison use a separate build directory, omit both `CMAKE_REQUIRE_FIND_PACKAGE_` options and set `-DENABLE_PLASMA=OFF`. The configure log reports which KDE features were detected. Without LayerShellQt on Wayland, the compositor chooses the position. X11 requests placement within the screen's available geometry. A fallback placement result does not establish KWin behavior.
 

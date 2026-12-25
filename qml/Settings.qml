@@ -9,6 +9,7 @@ ColumnLayout {
     readonly property var bounds: session.panelGeometry
     spacing: compact ? 8 : 14
     Text { text: "Settings"; color: Jade.text; font.pixelSize: 24; font.weight: Font.DemiBold }
+    ExecutionStatus { session: root.session }
     Loader {
         active: root.compact
         visible: active

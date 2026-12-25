@@ -4,7 +4,7 @@ Run one command at a time in Konsole on Kubuntu 26.04 x86-64. Check the result b
 
 ## 1. Check the build environment
 
-The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. The H005 library requires Rust 1.88 or newer. Verify the active tools before building.
+The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. The H007 library requires Rust 1.88 or newer. Verify the active tools before building.
 
 ```bash
 cargo --version

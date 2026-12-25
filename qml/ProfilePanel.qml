@@ -31,7 +31,7 @@ Card {
         JadeButton {
             objectName: "activate-profile"
             text: "Activate"
-            enabled: root.index !== root.book.active
+            enabled: root.index >= 0
             onClicked: root.book.activate(root.index)
         }
         JadeButton {
@@ -80,11 +80,11 @@ Card {
         }
     }
     Note {
-        text: root.book.notice || "Activation selects the local profile. Hardware actions are inactive."
+        text: root.book.notice || "Activate selects the profile. Simulation applies only its saved settings."
     }
     SavedRows { book: root.book; manage: true }
     Note {
         text: root.book.path ? "Qt profiles  ·  " + root.book.path
-                             : "Session only  ·  profiles-v1.json is unused in simulation and fixtures."
+                             : "Session only  ·  No profile file selected."
     }
 }

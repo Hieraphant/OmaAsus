@@ -20,7 +20,18 @@ int main(int argc, char **argv)
     parser.addOption({"toggle", "Toggle Quick in the running instance, or start with Quick."});
     parser.addOption({"read-only", "Use the live read-only collector instead of simulation."});
     parser.addOption({"fixture", "Read the supplied fixture tree instead of simulation.", "directory"});
+    parser.addOption({"simulation-dir", "Use an isolated directory for simulated profiles and automation.", "directory"});
     parser.process(app);
+    QString simulationDir;
+    if (parser.isSet("simulation-dir")) {
+        const QFileInfo dir(parser.value("simulation-dir"));
+        simulationDir = dir.canonicalFilePath();
+        if (!dir.isDir() || simulationDir.isEmpty() || simulationDir == "/" || !dir.isWritable()
+            || parser.isSet("fixture") || parser.isSet("read-only")) {
+            qCritical() << "Choose an existing writable directory for simulation alone.";
+            return 2;
+        }
+    }
     if (parser.isSet("fixture")) {
         const QFileInfo fixture(parser.value("fixture"));
         if (parser.isSet("read-only") || !fixture.isDir() || fixture.canonicalFilePath() == "/") {
@@ -46,7 +57,7 @@ int main(int argc, char **argv)
         }
     }
     Session session(parser.isSet("read-only"),
-                    parser.isSet("fixture") ? parser.value("fixture") : QString{});
+                    parser.isSet("fixture") ? parser.value("fixture") : QString{}, simulationDir);
     if (!session.load())
         return 1;
     launcher.start(session, toggle);

@@ -27,7 +27,7 @@ GridLayout {
             objectName: "gpuMode"
             labels: ["Integrated", "Hybrid", "Ultimate"]
             selection: labels.indexOf(Req.fresh(root.r["asus.gpu_mode"]))
-            enabled: selection >= 0
+            enabled: selection >= 0 && !root.session.execution.restart
             onChosen: i => root.session.previewMode(i)
         }
         GridLayout {
@@ -42,7 +42,7 @@ GridLayout {
             }
         }
         Note {
-            text: Req.fresh(root.r["asus.gpu_mode"]) && modeChoice.enabled
+            text: root.session.execution.restart ? "Awaiting verification after simulated restart." : Req.fresh(root.r["asus.gpu_mode"]) && modeChoice.enabled
                 ? "Choose a target to preview the transition. The confirmed mode stays selected."
                 : "GPU Mode unavailable · Waiting for a valid firmware pair."
         }
@@ -53,14 +53,20 @@ GridLayout {
         }
         RowLayout {
             visible: root.session.modePreview.length > 0
-            JadeButton { text: "Apply change"; objectName: "applyMode"; enabled: false }
+            JadeButton {
+                text: "Apply change"; objectName: "applyMode"
+                enabled: root.session.execution.enabled && !root.session.execution.busy
+                onClicked: root.session.confirmMode()
+            }
             JadeButton { text: "Cancel"; objectName: "cancelMode"; onClicked: root.session.previewMode(-1) }
         }
         Metric { readings: root.r; fieldKey: "asus.sag"; label: "Smart Access Graphics · BIOS only" }
         Metric { readings: root.r; fieldKey: "asus.panel_od"; label: "Panel Overdrive" }
         Choice {
             objectName: "overdrive"
-            Layout.fillWidth: true; enabled: false
+            Layout.fillWidth: true
+            enabled: root.session.execution.enabled && selection !== -1
+            onChosen: i => root.session.execution.overdrive(i)
             labels: ["Off","On"]
             selection: Req.fresh(root.r["asus.panel_od"]) ?? -1
         }
@@ -70,7 +76,7 @@ GridLayout {
         gap: root.compact ? 6 : 10
         accent: Jade.blue
         title: "Keyboard lighting"
-        subtitle: "Edit a local draft. Brightness and effect are independent."
+        subtitle: root.session.execution.enabled ? "Immediate simulated changes. Save separately." : "Local draft only."
         Metric { readings: root.r; fieldKey: "keyboard.brightness"; label: "Current brightness" }
         Choice {
             objectName: "light"
@@ -91,7 +97,7 @@ GridLayout {
             objectName: "effect"
             Layout.fillWidth: true; labels: ["Off","Breathing","Strobing"]
             selection: [0,1,10].indexOf(root.lighting.effect ?? Req.fresh(root.r["keyboard.effect"]))
-            onChosen: i => root.book.edit("keyboard","effect",[0,1,10][i])
+            onChosen: i => root.session.execution.light("effect",[0,1,10][i])
         }
         Metric { readings: root.r; fieldKey: "keyboard.speed"; label: "Current speed" }
         Choice {
@@ -99,7 +105,7 @@ GridLayout {
             objectName: "speed"
             Layout.fillWidth: true; labels: ["Slow","Medium","Fast"]
             selection: root.lighting.speed ?? Req.fresh(root.r["keyboard.speed"]) ?? -1
-            onChosen: i => root.book.edit("keyboard","speed",i)
+            onChosen: i => root.session.execution.light("speed",i)
         }
         Note {
             objectName: "lightingPreview"

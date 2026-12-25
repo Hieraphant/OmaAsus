@@ -18,17 +18,30 @@
 #include <QFile>
 #include <cmath>
 
-Session::Session(bool live, const QString &fixture)
+Session::Session(bool live, const QString &fixture, const QString &simulationDir)
     : m_feed(feed_open(live, fixture.isNull() ? nullptr : QFile::encodeName(fixture).constData()),
              feed_close),
       m_sourceName(live ? "Read-only" : fixture.isNull() ? "Simulation" : "Fixture"),
       m_book(live ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
-                      + "/profiles-v1.json" : QString(), this)
+                      + "/profiles-v1.json" : fixture.isNull() && !simulationDir.isEmpty()
+                      ? simulationDir + "/profiles-v1.json" : QString(), this),
+      m_execution(&m_book, !live && fixture.isNull(), simulationDir)
 {
+    m_qmlReadings = m_engine.newObject();
+    m_qmlTraces = m_engine.newObject();
+    connect(&m_execution, &Execution::aboutToExecute, this, [this] {
+        // A tray request can arrive after minutes with both surfaces hidden.
+        if (!m_display.isActive() && m_feed)
+            present();
+    });
     // The display timer only observes snapshots. The worker keeps sampling
     // while the Qt thread is busy or both windows are hidden.
     connect(&m_book, &Profiles::changed, this, &Session::settingsChanged);
-    m_display.setInterval(100);
+    connect(&m_execution, &Execution::deviceChanged, this, [this] {
+        setReadings(m_execution.readings());
+        emit sampled();
+    });
+    m_display.setInterval(30);
     connect(&m_display, &QTimer::timeout, this, &Session::present);
 }
 
@@ -52,6 +65,7 @@ void Session::syncDemand()
             ? window->property("page").toInt() : -1;
     };
     const int main = page(m_main), quick = page(m_quick);
+    m_waitMask = 0;
     feed_demand(m_feed.get(), main, quick, rate());
     if (main < 0 && quick < 0) {
         m_display.stop();
@@ -77,12 +91,12 @@ struct Frame {
         QVariantMap reading{
             {"label", string(f->label)}, {"unit", string(f->unit)},
             {"source", string(f->source)}, {"error", string(f->error)},
-            {"stale", f->stale}, {"age", qint64(f->ageMs)},
+            {"stale", f->stale}, {"sleeping", f->sleeping}, {"age", qint64(f->ageMs)},
             {"lastGood", qint64(f->lastGoodMs)}
         };
-        if (std::isfinite(f->number))
+        if (!f->sleeping && std::isfinite(f->number))
             reading["value"] = f->number;
-        else if (f->text.size)
+        else if (!f->sleeping && f->text.size)
             reading["value"] = string(f->text);
         if (std::isfinite(f->peak))
             reading["peak"] = f->peak;
@@ -119,33 +133,90 @@ struct Frame {
 
 void Session::present()
 {
+    // Publish at most one outstanding revision when both surfaces are
+    // exposed. Coalesce intervening acquisitions in the Rust store. Never
+    // let a throttled compositor or hidden surface block the other window.
+    const bool paired = m_main && m_main->isExposed() && m_quick && m_quick->isExposed();
+    if (paired && m_waitMask && m_swaps.elapsed() < 750)
+        return;
     Frame frame;
     const Visitor visitor{&frame, Frame::field, Frame::section, Frame::trace};
     SnapshotInfo info{};
+    const auto visitUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
     if (!feed_visit(m_feed.get(), &visitor, &info))
         return;
     const bool replaced = info.revision != m_report.value("revision").toULongLong();
     const bool reroute = replaced && frame.routes != m_routes;
+    const auto sampleUs = visitUs - frame.readings.value("cpu.tctl").toMap().value("age").toLongLong() * 1000;
+    setReadings(m_execution.observe(frame.readings));
+    // H007 owns the time axis. If the simulated RX is disabled, retain
+    // gaps in its history through recovery without modifying the store.
+    if (replaced && m_execution.enabled() && frame.traces.contains("rx.edge")) {
+        const auto edge = frame.traces.value("rx.edge").toList();
+        const bool missing = !m_readings.value("rx.edge").toMap().contains("value");
+        if (missing || !m_rxGaps.isEmpty()) {
+            QSet<qint64> gaps;
+            for (const auto &point : edge) {
+                const auto stamp = point.toMap().value("ms").toLongLong();
+                if (m_rxGaps.contains(stamp) || (missing && stamp > m_lastRx))
+                    gaps.insert(stamp);
+            }
+            m_rxGaps = gaps;
+            for (auto it = frame.traces.begin(); it != frame.traces.end(); ++it) {
+                if (!it.key().startsWith("rx."))
+                    continue;
+                auto series = it.value().toList();
+                for (auto &point : series) {
+                    auto data = point.toMap();
+                    if (gaps.contains(data.value("ms").toLongLong())) {
+                        data.remove("value");
+                        point = data;
+                    }
+                }
+                it.value() = series;
+            }
+        }
+        if (!edge.isEmpty())
+            m_lastRx = edge.last().toMap().value("ms").toLongLong();
+    }
     const bool redraw = replaced && frame.traces != m_traces;
+    m_report = {{"sampleUs", qint64(sampleUs)}, {"revision", qulonglong(info.revision)}, {"sample", qulonglong(info.nativeSample)},
+                {"now", qint64(info.nowMs)}, {"apuAge", qint64(info.apuAgeMs)},
+                {"apuStale", info.apuStale}};
+    if (reroute)
+        m_routes = std::move(frame.routes);
+    if (redraw) {
+        m_traces = std::move(frame.traces);
+        m_qmlTraces = m_engine.toScriptValue(m_traces);
+    }
+    if (reroute)
+        emit routesChanged();
+    if (redraw)
+        emit tracesChanged();
+    ++m_generation;
+    emit sampled();
+    if (paired) {
+        m_waitMask = 3;
+        m_swaps.start();
+        m_main->update();
+        m_quick->update();
+    }
+}
+
+void Session::setReadings(QVariantMap fields)
+{
     const int lastBrightness = brightness();
-    m_readings = std::move(frame.readings);
+    m_readings = std::move(fields);
+    // Marshal once per publication. Both windows share the same JS object.
+    // Accessing a nested QVariantMap through a QObject property on every
+    // binding evaluation costs more than a single conversion here.
+    m_qmlReadings = m_engine.toScriptValue(m_readings);
     if (brightness() != lastBrightness)
         emit settingsChanged();
     const auto mode = m_readings.value("asus.gpu_mode").toMap();
     if (!m_startMode.isEmpty() && (mode.value("stale").toBool() || mode.value("value") != m_startMode))
         previewMode(-1);
-    m_report = {{"revision", qulonglong(info.revision)}, {"sample", qulonglong(info.nativeSample)},
-                {"now", qint64(info.nowMs)}, {"apuAge", qint64(info.apuAgeMs)},
-                {"apuStale", info.apuStale}};
-    if (reroute)
-        m_routes = std::move(frame.routes);
-    if (redraw)
-        m_traces = std::move(frame.traces);
-    if (reroute)
-        emit routesChanged();
-    if (redraw)
-        emit tracesChanged();
-    emit sampled();
 }
 
 void Session::setRate(int v)
@@ -167,7 +238,7 @@ int Session::brightness() const
 
 void Session::setBrightness(int v)
 {
-    m_book.edit("keyboard", "brightness", qBound(0, v, 3));
+    m_execution.light("brightness", qBound(0, v, 3));
 }
 
 void Session::setProfile(int v)
@@ -179,6 +250,7 @@ void Session::previewMode(int target)
 {
     const QStringList modes{"Integrated", "Hybrid", "Ultimate"};
     const auto mode = m_readings.value("asus.gpu_mode").toMap();
+    m_target = target;
     m_startMode.clear();
     m_preview.clear();
     int current = modes.indexOf(mode.value("value").toString());
@@ -199,6 +271,15 @@ void Session::previewMode(int target)
         m_preview = steps.join(" ");
     }
     emit previewChanged();
+}
+
+void Session::confirmMode()
+{
+    const QStringList modes{"Integrated", "Hybrid", "Ultimate"};
+    if (m_startMode.isEmpty())
+        return;
+    m_execution.confirm(int(modes.indexOf(m_startMode)), m_target);
+    previewMode(-1);
 }
 
 bool Session::load()
@@ -231,6 +312,18 @@ bool Session::load()
         return false;
 
     for (auto *window : {m_main, m_quick}) {
+        // Qt holds the GUI thread during scene synchronization. Carry
+        // that generation through the swap, then acknowledge on the GUI thread.
+        auto seen = std::make_shared<quint64>(0);
+        const int bit = window == m_main ? 1 : 2;
+        connect(window, &QQuickWindow::beforeSynchronizing, this,
+                [this, seen] { *seen = m_generation; }, Qt::DirectConnection);
+        connect(window, &QQuickWindow::frameSwapped, this, [this, seen, bit] {
+            QMetaObject::invokeMethod(this, [this, generation = *seen, bit] {
+                if (generation == m_generation)
+                    m_waitMask &= ~bit;
+            }, Qt::QueuedConnection);
+        }, Qt::DirectConnection);
         connect(window, &QWindow::visibilityChanged, this, &Session::syncDemand);
         connect(window, SIGNAL(pageChanged()), this, SLOT(syncDemand()));
     }

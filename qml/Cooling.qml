@@ -119,7 +119,9 @@ GridLayout {
             }
         }
         Note {
-            text: "Firmware update inactive. The current table and OS power mode are unchanged."
+            text: root.session.execution.enabled
+                ? "Saves locally, then checks the selected fan against the simulated firmware table."
+                : "Local edits only. Firmware updates disabled."
             color: Jade.amber
         }
         SavedRows { book: root.book; group: root.group }

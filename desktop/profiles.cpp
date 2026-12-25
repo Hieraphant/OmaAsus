@@ -24,7 +24,7 @@ bool isFan(const QString &group)
     return group == "fan.cpu" || group == "fan.gpu";
 }
 
-QString validatePower(const QString &key, const QString &request)
+QString validatePower(const QString &key, const QString &request, quint32 *encoded = nullptr, int *scale = nullptr)
 {
     if (request.isEmpty())
         return {};
@@ -46,6 +46,10 @@ QString validatePower(const QString &key, const QString &request)
     const auto raw = digits.isEmpty() ? 0 : digits.toULongLong(&ok);
     if ((!digits.isEmpty() && !ok) || raw >= 4294967295ULL)
         return "Exceeds command range.";
+    if (encoded)
+        *encoded = quint32(raw);
+    if (scale)
+        *scale = milli ? 1000 : 1;
     return {};
 }
 
@@ -132,6 +136,33 @@ void setGroup(QVariantMap &map, const QString &key, const QVariantMap &values)
     if (values.isEmpty()) map.remove(key);
     else map[key] = values;
 }
+}
+
+bool Profiles::powerCommand(const QString &key, const QString &text, quint32 &raw, int &scale)
+{
+    return keys["power"].contains(key) && key != "behavior" && !text.isEmpty()
+        && validatePower(key, text, &raw, &scale).isEmpty();
+}
+
+bool Profiles::validRequest(const QString &group, const QString &key, const QVariant &value)
+{
+    return keys.value(group).contains(key) && validValue(group, key, value);
+}
+
+QVariantMap Profiles::cpuSave() const
+{
+    const auto &item = m_items[m_active];
+    return item.limitCpuSave ? item.applied : item.pending.value("cpu").toMap();
+}
+
+void Profiles::appliedCpu(const QVariantMap &requested, const QVariantMap &accepted)
+{
+    auto &item = m_items[m_active];
+    if (requested != item.pending.value("cpu").toMap())
+        return; // The user already edited the pending subset.
+    item.applied = accepted;
+    item.limitCpuSave = true;
+    emit changed();
 }
 
 QString Profiles::powerError(const QString &key, const QString &request) const
@@ -230,10 +261,11 @@ void Profiles::select(int index)
 
 void Profiles::activate(int index)
 {
-    if (index >= 0 && index < m_items.size() && index != m_active) {
-        m_active = m_selected = index;
-        message("Active locally. No hardware changes.");
-    }
+    if (index < 0 || index >= m_items.size())
+        return;
+    m_active = m_selected = index;
+    message("Active profile · " + m_items[index].name);
+    emit activated();
 }
 
 void Profiles::edit(const QString &group, const QString &key, const QVariant &value)
@@ -241,6 +273,8 @@ void Profiles::edit(const QString &group, const QString &key, const QVariant &va
     if (!keys.value(group).contains(key) || isFan(group))
         return;
     auto &item = m_items[m_active];
+    if (group == "cpu")
+        item.limitCpuSave = false;
     auto fields = item.drafts.value(group).toMap();
     auto edits = item.pending.value(group).toMap();
     const auto v = value.metaType() == QMetaType::fromType<QJSValue>()
@@ -265,22 +299,26 @@ void Profiles::reset(const QString &group, bool loadSaved)
     if (isFan(group))
         return;
     auto &item = m_items[m_active];
+    if (group == "cpu")
+        item.limitCpuSave = false;
     setGroup(item.drafts, group, loadSaved ? item.saved.value(group).toMap() : QVariantMap{});
     item.pending.remove(group);
     message(loadSaved ? "Saved requests loaded." : "Draft cleared.");
 }
 
-bool Profiles::save(const QString &group, bool modeOnly, bool allowEpp)
+bool Profiles::save(const QString &group, bool modeOnly, bool allowEpp, bool allowMode)
 {
     if (!keys.contains(group) || isFan(group) || (modeOnly && group != "0000:03:00.0"))
         return false;
     auto items = m_items;
     auto &item = items[m_active];
     auto edits = item.pending.value(group).toMap();
-    auto changes = edits;
+    auto changes = group == "cpu" ? cpuSave() : edits;
     auto previous = item.saved.value(group).toMap();
     if (modeOnly)
         changes.remove("cap");
+    if (!allowMode)
+        changes.remove("mode");
     if (group == "cpu" && (!allowEpp || changes.value("governor", previous.value("governor")) == "performance"))
         changes.remove("epp");
     if (changes.isEmpty())
@@ -288,6 +326,8 @@ bool Profiles::save(const QString &group, bool modeOnly, bool allowEpp)
     // Clear is the only removal operation. Keep deferred EPP and invalid cap
     // edits pending, distinct from the last successfully saved values.
     previous.insert(changes);
+    if (group == "cpu")
+        item.limitCpuSave = false;
     for (const auto &key : changes.keys())
         edits.remove(key);
     setGroup(item.pending, group, edits);
@@ -318,7 +358,10 @@ bool Profiles::selectFanMode(const QString &group, bool custom, const QVariantLi
     }
     item.saved[group] = fan;
     item.undoable = false;
-    return commit(items, m_selected, m_active, m_default, "Fan preference saved locally.");
+    if (!commit(items, m_selected, m_active, m_default, "Fan setting saved locally."))
+        return false;
+    emit fanSaved(group);
+    return true;
 }
 
 bool Profiles::setCurve(const QString &group, const QVariantList &points, bool undo)
@@ -339,7 +382,10 @@ bool Profiles::setCurve(const QString &group, const QVariantList &points, bool u
     fan["curve"] = next;
     item.saved[group] = item.drafts[group] = fan;
     item.undoable = false;
-    return commit(items, m_selected, m_active, m_default, "Curve saved locally. Firmware unchanged.");
+    if (!commit(items, m_selected, m_active, m_default, "Fan setting saved locally."))
+        return false;
+    emit fanSaved(group);
+    return true;
 }
 
 bool Profiles::validName(const QString &name, int skip)
@@ -395,7 +441,11 @@ bool Profiles::erase()
     auto adjust = [&](int i) { return i > m_selected ? i - 1 : i; };
     const int fallback = m_default == m_selected ? 1 : adjust(m_default);
     const int active = m_active == m_selected ? fallback : adjust(m_active);
-    return commit(items, active, active, fallback, "Profile deleted.");
+    const int index = m_selected;
+    if (!commit(items, active, active, fallback, "Profile deleted."))
+        return false;
+    emit removed(index);
+    return true;
 }
 
 bool Profiles::clear(const QString &group, const QString &key, bool forActive)

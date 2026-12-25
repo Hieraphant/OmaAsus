@@ -66,7 +66,7 @@ class Image:
         if missing:
             raise RuntimeError("Missing libraries " + ", ".join(sorted(missing)))
 
-    def build(self, build, screen):
+    def build(self, build, screen, benchmark=None):
         for directory in ("dev", "proc", "sys", "tmp", "run", "etc/fonts", "var/tmp", "usr/lib64",
                           "usr/share/icons/default"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
@@ -118,7 +118,11 @@ class Image:
         for pattern in ("iconengines/libqsvgicon.so", "org.kde.kdecoration3/org.kde.breeze.so",
                         "kf6/packagestructure/kwin*.so", "org.kde.kglobalacceld.platforms/*wayland*.so"):
             self.files(f"{PLUGINS}/{pattern}", required=False)
-        if screen:
+        if benchmark:
+            self.copy("build/generic/libqhframe.so", build / "generic/libqhframe.so")
+            self.copy("test/benchmark.py", HERE / "benchmark.py", False)
+            (self.root / "test/plan").write_text(benchmark)
+        if screen or benchmark:
             self.copy("test/screen.py", HERE / "screen.py", False)
             self.copy("usr/bin/Xvfb")
             self.copy("usr/bin/xkbcomp")
@@ -152,7 +156,9 @@ def check_frames(frames):
 
 def run(args, work):
     image = Image(work / "root", [p.resolve() for p in args.stage])
-    image.build(args.build.resolve(), args.screen)
+    names = ("Dashboard", "Processor", "Graphics", "Cooling-Custom", "ASUS", "Settings", "Failure", "Retry", "Processor-APU")
+    captured = []
+    image.build(args.build.resolve(), args.screen, "gallery" if args.gallery else args.benchmark)
     archive = work / "guest.cpio"
     image.archive(archive)
     if args.prepare_only:
@@ -171,11 +177,17 @@ def run(args, work):
         png = bytearray()
         expected = None
         for line in qemu.stdout:
-            if args.screen and line.startswith(b"QHPNG "):
+            if (args.screen or args.gallery) and line.startswith(b"QHPNG "):
                 png.extend(base64.b64decode(line[6:].strip(), validate=True))
                 continue
             if line.startswith(b"QHFRAME "):
                 expected = line.split()[1].decode()
+            if args.gallery and line.startswith(b"Frame complete "):
+                index = int(line.split()[-1])
+                if index != len(captured) or expected != sha256(png).hexdigest():
+                    raise ValueError("Corrupt or out-of-order frame")
+                captured.append(bytes(png))
+                png.clear()
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
             match = re.fullmatch(rb"OMAASUS_GUEST_EXIT=(\d+)", line.strip())
@@ -190,6 +202,19 @@ def run(args, work):
                     seen.add(tuple(map(int, frame.groups()[1:5])))
         if qemu.wait() or code is None:
             return 1
+        if code == 0 and (args.benchmark or args.gallery):
+            pairs = [rects for (name, _), rects in frames.items() if name == "omaasus-qt"]
+            if not any("main" in rects and (1324, 16, 460, 510) in rects for rects in pairs):
+                print("Missing benchmark geometry", pairs)
+                return 1
+            if args.gallery:
+                if len(captured) != len(names):
+                    return 1
+                args.gallery.mkdir(parents=True, exist_ok=True)
+                for i, (name, content) in enumerate(zip(names, captured), 1):
+                    with (args.gallery / f"{i}-{name}.png").open("xb") as out:
+                        out.write(content)
+            return 0
         if code == 0 and args.screen:
             if expected != sha256(png).hexdigest() or not any(
                 "main" in seen and (1224, 16, 560, 1040) in seen
@@ -212,7 +237,10 @@ if __name__ == "__main__":
     parser.add_argument("--stage", action="append", type=Path, default=[],
                         help="additional extracted Debian package tree, searched before /")
     parser.add_argument("--prepare-only", action="store_true", help="check guest assembly without booting")
-    parser.add_argument("--screen", type=Path, help="capture the release in a separate nested KWin boot")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gallery", type=Path, help="capture nine release states in the specified directory")
+    mode.add_argument("--benchmark", choices=("sync", "full"), help="instrument the release inside nested KWin")
+    mode.add_argument("--screen", type=Path, help="capture the release in a separate nested KWin boot")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("Run as a regular user")

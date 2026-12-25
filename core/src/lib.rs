@@ -37,6 +37,7 @@ struct FieldView {
     age_ms: i64,
     last_good_ms: i64,
     stale: bool,
+    sleeping: bool,
 }
 
 #[repr(C)]
@@ -215,6 +216,7 @@ extern "C" fn feed_visit(
                 age_ms: ms(reading.age),
                 last_good_ms: reading.last_good_age.map_or(-1, ms),
                 stale: reading.stale,
+                sleeping: reading.sleeping,
             },
         );
         if changed && let Some(points) = snapshot.trace(key) {
@@ -260,7 +262,26 @@ struct ModeStep {
     restart: bool,
 }
 
-// Preview the framework's transition policy only. No execution or readback.
+// Bit 1 is dgpu_disable, bit 0 is gpu_mux_mode. Invalid combinations
+// must never turn into a confirmed mode or a command.
+#[unsafe(no_mangle)]
+extern "C" fn gpu_pair_bits(mode: i32) -> i32 {
+    fa617nt_telemetry::GpuMode::ALL
+        .get(mode as usize)
+        .map_or(-1, |m| {
+            let (disable, mux) = m.pair();
+            (2 * disable + mux) as i32
+        })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gpu_pair_mode(bits: i32) -> i32 {
+    use fa617nt_telemetry::GpuMode;
+    GpuMode::from_pair((bits >> 1) as u64, (bits & 1) as u64)
+        .and_then(|m| GpuMode::ALL.iter().position(|v| *v == m))
+        .map_or(-1, |index| index as i32)
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn gpu_preview_step(current: i32, target: i32) -> ModeStep {
     use fa617nt_telemetry::GpuMode;

@@ -50,7 +50,13 @@ Card {
               ? "Effective inset  ·  " + root.session.panelGeometry.gap + " px"
               : "The desktop controls placement in this session."
     }
-    Note { text: "Last apply  ·  None  ·  Hardware actions inactive" }
+    JadeButton {
+        objectName: "quickAutomation"
+        text: automation.visible ? "Hide helper and automation" : "Helper and automation"
+        Layout.fillWidth: true
+        onClicked: automation.visible = !automation.visible
+    }
+    Setup { id: automation; visible: false; session: root.session }
     Note { text: root.book.path || "Session only  ·  profiles-v1.json unused" }
     JadeButton {
         text: "Manage profiles and window in Main"

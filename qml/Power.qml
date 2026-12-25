@@ -14,6 +14,7 @@ Card {
     subtitle: "LIMIT is the reported setting. VALUE is the live reading. Blank leaves a setting unchanged."
     Actions {
         session: root.session; group: "power"; extraLoad: true; clearLabel: "Clear draft"
+        canApply: root.valid && Object.keys(root.draft).length > 0
         valid: root.valid && Object.keys(root.session.book.pending.power ?? {}).length > 0
     }
     Note { text: "RyzenAdj behavior · No readback" }

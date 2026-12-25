@@ -39,6 +39,8 @@ GridLayout {
             readonly property var draft: book.drafts[pci] ?? ({})
             readonly property var status: r[prefix + "status"]
             readonly property bool available: Req.fresh(status) === "active"
+            readonly property bool modeReady: available && !!Req.fresh(r[prefix + "mode"])
+            readonly property bool verified: Req.fresh(r["rx.power_label"]) === "PPT"
             readonly property string capError: discrete ? Req.capError(r, draft.cap) : ""
             readonly property var savedCap: book.current[pci]?.cap
             readonly property var changes: book.pending[pci] ?? ({})
@@ -51,6 +53,16 @@ GridLayout {
             Note {
                 text: gpu.available ? "" : (gpu.status?.value === "suspended" ? "GPU asleep" : "Device unavailable") + " · Saved requests are retained."
                 color: Jade.amber; visible: text.length > 0
+            }
+            Note {
+                visible: gpu.available && !gpu.modeReady
+                text: "Performance control unavailable. Refresh to check the current level."
+                color: Jade.amber
+            }
+            Note {
+                visible: gpu.discrete && !gpu.verified && gpu.available
+                text: "Unverified RX power channel · Cap readings are raw diagnostics."
+                color: Jade.amber
             }
             GridLayout {
                 Layout.fillWidth: true
@@ -87,7 +99,7 @@ GridLayout {
                         objectName: gpu.modelData + "-mode"
                         caption: gpu.title + " performance request"
                         model: Req.modes
-                        enabled: gpu.available
+                        enabled: gpu.modeReady
                         currentIndex: Req.rawModes.indexOf(gpu.draft.mode ?? "")
                         onActivated: i => gpu.book.edit(gpu.pci, "mode", Req.rawModes[i])
                     }
@@ -127,8 +139,10 @@ GridLayout {
             }
             Actions {
                 session: root.session; group: gpu.pci; reload: true; clearLabel: "Discard draft"
+                allowMode: gpu.modeReady
+                canApply: gpu.available && ((gpu.modeReady && !!gpu.draft.mode) || (!modeOnly && gpu.draft.cap !== undefined))
                 modeOnly: gpu.discrete && !!gpu.capError
-                valid: gpu.available && (!!gpu.changes.mode || (!modeOnly && gpu.changes.cap !== undefined))
+                valid: gpu.available && ((gpu.modeReady && !!gpu.changes.mode) || (!modeOnly && gpu.changes.cap !== undefined))
             }
             SavedRows { book: gpu.book; group: gpu.pci }
             Flow {

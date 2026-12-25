@@ -1,4 +1,5 @@
 #include "profiles.h"
+#include "execution.h"
 
 #include <QFile>
 #include <QTemporaryDir>
@@ -20,6 +21,73 @@ QVariantList curve(int offset)
 class ProfileTest final : public QObject {
     Q_OBJECT
 private slots:
+    void encodedCommands()
+    {
+        int scale = 0;
+        quint32 raw = 0;
+        for (const auto &key : {"fast", "slow", "stapm", "apu", "stt_min", "tdc_vdd", "tdc_soc", "edc_vdd", "edc_soc"}) {
+            QVERIFY(Profiles::powerCommand(key, "0.001", raw, scale));
+            QCOMPARE(raw, 1u);
+            QCOMPARE(scale, 1000);
+            QVERIFY(Profiles::powerCommand(key, "4294967.294", raw, scale));
+            QCOMPARE(raw, 4294967294u);
+            QVERIFY(!Profiles::powerCommand(key, "4294967.295", raw, scale));
+            QVERIFY(!Profiles::powerCommand(key, "1.0001", raw, scale));
+        }
+        for (const auto &key : {"slow_time", "stapm_time", "core", "skin_apu", "skin_dgpu", "prochot"}) {
+            QVERIFY(Profiles::powerCommand(key, "10.0", raw, scale));
+            QCOMPARE(raw, 10u);
+            QCOMPARE(scale, 1);
+            QVERIFY(!Profiles::powerCommand(key, "10.5", raw, scale));
+            QVERIFY(!Profiles::powerCommand(key, "4294967295", raw, scale));
+        }
+        QVERIFY(!Profiles::powerCommand("behavior", "1", raw, scale));
+        QVERIFY(!Profiles::powerCommand("fast", "", raw, scale));
+        QVERIFY(!Profiles::powerCommand("unknown", "1", raw, scale));
+    }
+
+    void offlineRetryAndClear()
+    {
+        Profiles book(QString{});
+        Execution run(&book, true);
+        QVariantMap snapshot;
+        auto field = [&](QString key, QVariant value) {
+            snapshot.insert(key, QVariantMap{{"value", value}});
+        };
+        field("system.helper", "Offline");
+        field("apu.fast.limit", 174);
+        field("rx.status", "active");
+        field("rx.mode", "auto");
+        field("igpu.status", "active");
+        field("igpu.mode", "auto");
+        run.observe(snapshot);
+        book.edit("power", "behavior", "Power saving");
+        book.edit("power", "fast", "47");
+        book.edit("power", "prochot", "2");
+        QVERIFY(book.save("power"));
+        book.edit(rx, "mode", "high");
+        book.edit(igpu, "mode", "low");
+        QVERIFY(book.save(rx));
+        QVERIFY(book.save(igpu));
+        run.setScenario(SimulatedDevice::Offline);
+        book.activate(1);
+        QTRY_VERIFY(!run.busy());
+        QCOMPARE(run.commands(), 0);
+        QVERIFY(run.summary().contains("5 skipped"));
+        run.setScenario(SimulatedDevice::Normal);
+        run.retry();
+        // Clearing before the queued job runs drops just the RX command.
+        QVERIFY(book.clear(rx, "mode"));
+        QTRY_VERIFY(!run.busy());
+        QCOMPARE(run.commands(), 2);
+        QCOMPARE(run.readings()["rx.mode"].toMap()["value"].toString(), "auto");
+        QCOMPARE(run.readings()["igpu.mode"].toMap()["value"].toString(), "low");
+        QCOMPARE(run.readings()["apu.fast.limit"].toMap()["value"].toInt(), 47);
+        QVERIFY(!run.retryable());
+        QVERIFY(run.summary().contains("2 skipped"));
+        QVERIFY(run.summary().contains("2 verified"));
+    }
+
     void partialSaves()
     {
         QTemporaryDir temp;

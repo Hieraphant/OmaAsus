@@ -7,6 +7,8 @@
 // of the callback only. No acquisition thread ever calls into Qt.
 extern "C" {
 struct ModeStep { int32_t target; bool restart; };
+int32_t gpu_pair_bits(int32_t mode);
+int32_t gpu_pair_mode(int32_t bits);
 ModeStep gpu_preview_step(int32_t current, int32_t target);
 struct FeedHandle;
 struct TextView {
@@ -17,7 +19,7 @@ struct FieldView {
     TextView key, label, unit, source, text, error;
     double number, peak; // NaN when absent
     int64_t ageMs, lastGoodMs; // -1 if never observed
-    bool stale;
+    bool stale, sleeping;
 };
 struct PointView {
     int64_t ms; // monotonic offset from feed startup

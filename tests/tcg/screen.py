@@ -95,6 +95,11 @@ def capture():
             sys.exit("Could not load the KWin placement script")
         dbus.Interface(bus.get_object("org.kde.KWin", f"/Scripting/Script{number}"), "org.kde.kwin.Script").run()
         binary = "/build/omaasus-qt"
+        if Path("/test/plan").is_file():
+            import benchmark
+            benchmark.run(binary, Path("/test/plan").read_text())
+            bus.close()
+            return
         app = stack.enter_context(launch([binary]))
         service = "org.omaasus.QtHarness"
         if not virtual.wait_for(service, 30):

@@ -12,6 +12,7 @@ class Profiles final : public QObject {
     Q_PROPERTY(int selected READ selected WRITE select NOTIFY changed)
     Q_PROPERTY(int fallback READ fallback NOTIFY changed)
     Q_PROPERTY(QVariantMap drafts READ drafts NOTIFY changed)
+    Q_PROPERTY(QVariantMap cpuSave READ cpuSave NOTIFY changed)
     Q_PROPERTY(QVariantMap pending READ pending NOTIFY changed)
     Q_PROPERTY(QVariantMap curveUndo READ curveUndo NOTIFY changed)
     Q_PROPERTY(QString restoreGroup READ restoreGroup NOTIFY changed)
@@ -28,6 +29,10 @@ public:
     int selected() const { return m_selected; }
     int fallback() const { return m_default; }
     QVariantMap drafts() const { return m_items[m_active].drafts; }
+    QVariantMap cpuSave() const;
+    void appliedCpu(const QVariantMap &requested, const QVariantMap &accepted);
+    static bool validRequest(const QString &group, const QString &key, const QVariant &value);
+    static bool powerCommand(const QString &key, const QString &text, quint32 &raw, int &scale);
     QVariantMap pending() const { return m_items[m_active].pending; }
     QVariantMap curveUndo() const { return m_items[m_active].previous; }
     QString restoreGroup() const { return m_items[m_active].restoreGroup; }
@@ -41,7 +46,7 @@ public:
     Q_INVOKABLE void activate(int index);
     Q_INVOKABLE void edit(const QString &group, const QString &key, const QVariant &value);
     Q_INVOKABLE void reset(const QString &group, bool loadSaved);
-    Q_INVOKABLE bool save(const QString &group, bool modeOnly = false, bool allowEpp = true);
+    Q_INVOKABLE bool save(const QString &group, bool modeOnly = false, bool allowEpp = true, bool allowMode = true);
     Q_INVOKABLE bool selectFanMode(const QString &group, bool custom, const QVariantList &readback);
     Q_INVOKABLE bool setCurve(const QString &group, const QVariantList &points, bool undo = false);
     Q_INVOKABLE QString powerError(const QString &key, const QString &request) const;
@@ -55,6 +60,9 @@ public:
 
 signals:
     void namesChanged();
+    void activated();
+    void fanSaved(const QString &group);
+    void removed(int index);
     void changed();
 
 private:
@@ -64,6 +72,8 @@ private:
         // Only new edits can be saved. Loaded or retained drafts are display state.
         QVariantMap pending, previous;
         QString restoreGroup;
+        QVariantMap applied;
+        bool limitCpuSave = false;
         bool undoable = false;
     };
     bool validName(const QString &name, int skip = -1);

@@ -23,10 +23,11 @@ ColumnLayout {
         }
     }
     Note {
-        text: "Active profile  ·  " + root.session.profiles[root.session.profile] + "   ·   Hardware actions inactive"
+        text: "Active profile  ·  " + root.session.profiles[root.session.profile] + "   ·   " + root.session.sourceName
               + (root.session.book.notice ? "\n" + root.session.book.notice : "")
         font.pixelSize: 12
     }
+    ExecutionStatus { session: root.session }
     Loader {
         Layout.fillWidth: true
         Layout.preferredWidth: 1

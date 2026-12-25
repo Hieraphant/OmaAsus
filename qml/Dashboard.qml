@@ -87,18 +87,19 @@ ColumnLayout {
                 currentIndex: root.session.profile
                 onActivated: i => root.session.profile = i
             }
-            RowLayout {
-                Note { text: "Last apply  ·  None" }
-                JadeButton { text: "Retry"; objectName: "retry"; enabled: false; implicitHeight: 25 }
+            ExecutionStatus { session: root.session }
+            Note {
+                text: root.session.execution.osResult || "OS power mode  ·  Manual only"
+                visible: root.compact; font.pixelSize: 12
             }
-            Note { text: "OS power mode  ·  Manual actions inactive"; visible: root.compact; font.pixelSize: 12 }
             Choice {
                 visible: root.compact
                 objectName: "os-mode"
                 Layout.fillWidth: true
                 labels: ["Power saver", "Balanced", "Performance"]
                 selection: -1
-                enabled: false
+                enabled: root.session.execution.enabled
+                onChosen: i => root.session.execution.os(i)
             }
             RowLayout {
                 visible: root.compact

@@ -48,7 +48,7 @@ GridLayout {
             const low = draft.min ?? book.current.cpu?.min ?? Req.fresh(r[id+"min"])
             const high = draft.max ?? book.current.cpu?.max ?? Req.fresh(r[id+"max"])
             if (low === undefined || high === undefined) return "Current limits unavailable."
-            if (low > high || low < bounds[0] || high > bounds[1]) return "Check floor and ceiling against current limits."
+            if (Number(low) > Number(high) || low < bounds[0] || high > bounds[1]) return "Check floor and ceiling against current limits."
         }
         return ""
     }
@@ -93,6 +93,7 @@ GridLayout {
             Choice {
                 objectName: "governor"
                 Layout.fillWidth: true
+                enabled: root.policy("governor") !== undefined
                 labels: ["Performance", "Powersave"]
                 selection: ["performance", "powersave"].indexOf(root.governor)
                 onChosen: i => {
@@ -103,7 +104,7 @@ GridLayout {
             Pick {
                 objectName: "epp"
                 caption: "Energy performance preference"
-                enabled: root.governor === "powersave"
+                enabled: root.governor === "powersave" && root.policy("governor") !== undefined && root.policy("epp") !== undefined
                 model: ["Default","Performance","Balance → performance","Balance → power","Power","Custom"]
                 currentIndex: root.eppIndex
                 displayText: currentIndex < 0 ? "Unspecified" : currentText
@@ -159,7 +160,7 @@ GridLayout {
                         label: freq.modelData === "max" ? "Ceiling" : "Floor"
                         low: root.bounds[0] ?? 0
                         high: root.bounds[1] ?? 1
-                        enabled: root.bounds.length === 2
+                        enabled: root.bounds.length === 2 && freq.actual !== undefined
                         unit: " MHz"
                         current: freq.request ?? freq.actual ?? low
                         valueLabel: freq.request === undefined && freq.actual === undefined ? "Unavailable" : current + unit
@@ -178,7 +179,8 @@ GridLayout {
             Actions {
                 group: "cpu"; session: root.session; reload: true
                 allowEpp: root.governor === "powersave"
-                valid: !root.issue && Object.keys(root.pending).some(k => k !== "epp" || allowEpp)
+                canApply: !root.issue && Object.keys(root.pending).some(k => k !== "epp" || allowEpp)
+                valid: !root.issue && Object.keys(root.book.cpuSave).some(k => k !== "epp" || allowEpp)
             }
             SavedRows { book: root.book; group: "cpu" }
         }

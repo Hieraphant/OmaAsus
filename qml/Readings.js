@@ -30,6 +30,7 @@ function detail(key, field) {
 }
 
 function label(field, unknown) {
+    if (field?.sleeping) return "GPU asleep"
     if (!field) return unknown ? "Unknown" : "Unavailable"
     const suffix = field.stale ? " · stale" : ""
     if (field.value === undefined)
@@ -43,6 +44,7 @@ function label(field, unknown) {
 
 function problem(field) {
     if (!field) return "Waiting for a sample."
+    if (field.sleeping) return "Suspended · Waiting for wake."
     if (field.stale) return "Stale · Waiting for a fresh reading."
     if (!field.error) return ""
     if (/suspend|sleep/i.test(field.error)) return "GPU asleep · No active reading."
