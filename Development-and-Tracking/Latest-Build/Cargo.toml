@@ -1,7 +1,7 @@
 [workspace]
-members = ["telemetry"]
+members = ["telemetry", "execution"]
 exclude = ["vendor/softbuffer"]
-default-members = [".", "telemetry"]
+default-members = [".", "telemetry", "execution"]
 resolver = "3"
 
 [package]
@@ -16,6 +16,7 @@ name = "omaasus"
 path = "src/main.rs"
 
 [dependencies]
+fa617nt-execution = { path = "execution" }
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "advanced", "crisp", "tokio", "wayland", "x11"] }
 # Enable paths on the existing software renderer only.
 iced_tiny_skia = { version = "0.14", default-features = false, features = ["geometry"] }

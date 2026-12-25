@@ -1,5 +1,5 @@
-//! ASUS controls are previews. A mode target never replaces the confirmed pair.
-//! Only keyboard choices can be saved to a local profile.
+//! Simulated commands and read-only previews share a single confirmed mode.
+//! Targets and pending restarts never replace the firmware readback.
 use crate::{panel::*, telemetry::GpuMode};
 use iced::{
     Border, Center, Fill, color,
@@ -7,8 +7,7 @@ use iced::{
 };
 
 fn transition(start: GpuMode, target: GpuMode) -> Vec<String> {
-    // Describe the route using the telemetry planner, without simulating
-    // success or recording a pending restart for a change we cannot apply.
+    // Previewing a route must never change simulation or restart state.
     let mut mode = start;
     let mut steps = Vec::new();
     while let Some(step) = mode.next_step(target) {
@@ -27,7 +26,7 @@ fn transition(start: GpuMode, target: GpuMode) -> Vec<String> {
     steps
 }
 
-fn preview(start: GpuMode, target: GpuMode) -> Tile {
+fn preview(start: GpuMode, target: GpuMode, ready: bool) -> Tile {
     let mut body = column![
         tag(format!("Preview · {} → {}", start.label(), target.label())),
         note(
@@ -47,7 +46,11 @@ fn preview(start: GpuMode, target: GpuMode) -> Tile {
     }
     body = body.push(
         row![
-            btn("Apply change", false, None),
+            btn(
+                "Apply change",
+                false,
+                ready.then_some(Message::ApplyGpu(start, target))
+            ),
             btn("Cancel", false, Some(Message::PreviewGpu(None)))
         ]
         .spacing(5),
@@ -59,7 +62,13 @@ fn preview(start: GpuMode, target: GpuMode) -> Tile {
         .into()
 }
 
-fn mode_button(mode: GpuMode, current: Option<GpuMode>, compact: bool) -> Tile {
+fn preview_request(current: Option<GpuMode>, target: GpuMode, blocked: bool) -> Option<Message> {
+    current
+        .filter(|&start| !blocked && start != target)
+        .map(|start| Message::PreviewGpu(Some((start, target))))
+}
+
+fn mode_button(mode: GpuMode, current: Option<GpuMode>, compact: bool, blocked: bool) -> Tile {
     let active = current == Some(mode);
     let devices = match (mode, compact) {
         (GpuMode::Integrated, _) => "Radeon 680M",
@@ -67,9 +76,7 @@ fn mode_button(mode: GpuMode, current: Option<GpuMode>, compact: bool) -> Tile {
         (GpuMode::Hybrid, false) => "Radeon 680M  +  RX 7700S",
         (GpuMode::Ultimate, _) => "RX 7700S",
     };
-    let msg = current
-        .filter(|&start| start != mode)
-        .map(|start| Message::PreviewGpu(Some((start, mode))));
+    let msg = preview_request(current, mode, blocked);
     let body = column![
         text(mode.label())
             .size(if compact { 13 } else { 15 })
@@ -109,6 +116,8 @@ fn mode_button(mode: GpuMode, current: Option<GpuMode>, compact: bool) -> Tile {
 }
 
 fn platform(v: &View<'_>, compact: bool) -> Tile {
+    let ready = v.session.simulated() && !v.session.busy();
+    let pending = v.session.pending_restart();
     let current = v.store.gpu_mode(v.now, v.demand);
     let stale = |key: &str| v.reading(key).is_some_and(|r| r.stale);
     let unknown = |key: &str| {
@@ -127,7 +136,12 @@ fn platform(v: &View<'_>, compact: bool) -> Tile {
     );
     let mut choices = Row::new().spacing(if compact { 5 } else { 9 });
     for mode in GpuMode::ALL {
-        choices = choices.push(mode_button(mode, current, compact));
+        choices = choices.push(mode_button(
+            mode,
+            current,
+            compact,
+            pending.is_some() || v.session.busy(),
+        ));
     }
     let mut body = column![
         row![
@@ -145,11 +159,17 @@ fn platform(v: &View<'_>, compact: bool) -> Tile {
         choices
     ]
     .spacing(10);
-    if let Some((start, target)) = v.session.gpu_preview
+    if let Some(reason) = pending {
+        body = body.push(caption(reason).color(AMBER)).push(btn(
+            "Simulate restart",
+            false,
+            ready.then_some(Message::Restart),
+        ));
+    } else if let Some((start, target)) = v.session.gpu_preview
         && current == Some(start)
         && start != target
     {
-        body = body.push(preview(start, target));
+        body = body.push(preview(start, target, ready));
     } else if current.is_none() {
         body = body.push(note(
             "Refresh to confirm the firmware pair before previewing a change.",
@@ -160,6 +180,9 @@ fn platform(v: &View<'_>, compact: bool) -> Tile {
         ));
     }
 
+    if let Some(reason) = v.session.issue_for("GPU Mode") {
+        body = body.push(caption(reason).color(AMBER));
+    }
     let sag = v.string("asus.sag").unwrap_or_else(|| unknown("asus.sag"));
     let info = row![
         column![
@@ -186,10 +209,17 @@ fn platform(v: &View<'_>, compact: bool) -> Tile {
     if od.is_none() {
         overdrive = overdrive.push(note(unknown("asus.panel_od")));
     }
-    overdrive =
-        overdrive
-            .push(btn("Off", od == Some(0.), None))
-            .push(btn("On", od == Some(1.), None));
+    overdrive = overdrive
+        .push(btn(
+            "Off",
+            od == Some(0.),
+            ready.then_some(Message::Panel(false)),
+        ))
+        .push(btn(
+            "On",
+            od == Some(1.),
+            ready.then_some(Message::Panel(true)),
+        ));
     if compact {
         body = body.push(info).push(overdrive);
     } else {
@@ -201,6 +231,9 @@ fn platform(v: &View<'_>, compact: bool) -> Tile {
             .spacing(38)
             .align_y(Center),
         );
+    }
+    if let Some(reason) = v.session.issue_for("Panel Overdrive") {
+        body = body.push(caption(format!("Panel Overdrive · {reason}")).color(AMBER));
     }
     for (key, label) in [
         ("asus.gpu_mode", "GPU mode"),
@@ -241,6 +274,10 @@ const SPEED: Setting = Setting {
 };
 const LIGHTING: [Setting; 3] = [BRIGHTNESS, EFFECT, SPEED];
 
+pub(super) fn brightness_supported(value: u8, max: Option<f64>) -> bool {
+    max.is_some_and(|n| n.is_finite() && n.fract() == 0. && f64::from(value) <= n)
+}
+
 impl Setting {
     fn confirmed(self, v: &View<'_>) -> Option<(u8, &'static str)> {
         let number = v.number(self.reading)?;
@@ -257,8 +294,7 @@ impl Setting {
     }
 
     fn supported(self, value: u8, max: Option<f64>) -> bool {
-        self.key != BRIGHTNESS.key
-            || max.is_some_and(|n| n.is_finite() && n.fract() == 0. && f64::from(value) <= n)
+        self.key != BRIGHTNESS.key || brightness_supported(value, max)
     }
 
     fn controls(self, v: &View<'_>, max: Option<f64>) -> Tile {
@@ -274,7 +310,8 @@ impl Setting {
             options = options.push(btn(
                 name,
                 supported && selected == Some((value, name)),
-                supported.then(|| Message::Edit(self.key.into(), name.into())),
+                (supported && !v.session.busy())
+                    .then(|| Message::Edit(self.key.into(), name.into())),
             ));
         }
         column![
@@ -324,6 +361,9 @@ fn keyboard(v: &View<'_>, compact: bool) -> Tile {
     let blocked = !drafts[0].is_empty() && !selected.iter().any(|(k, _)| k == BRIGHTNESS.key);
     for setting in LIGHTING {
         controls = controls.push(setting.controls(v, max));
+        if let Some(reason) = v.session.issue_for(setting.key) {
+            controls = controls.push(caption(reason).color(AMBER));
+        }
         if setting.key == BRIGHTNESS.key && (blocked || max.is_none()) {
             let why = if let Some(n) = max {
                 format!(
@@ -372,9 +412,19 @@ fn keyboard(v: &View<'_>, compact: bool) -> Tile {
         .wrap(),
     );
     let controls = controls.extend(v.saved_controls("Keyboard · "));
-    let mut details = column![tag("Request preview")].spacing(8);
+    let simulated = v.session.simulated();
+    let mut details = column![tag(if simulated {
+        "Simulated request"
+    } else {
+        "Request preview"
+    })]
+    .spacing(8);
     if drafts.iter().all(|s| s.is_empty()) {
-        details = details.push(note("Choose a setting to preview its request."));
+        details = details.push(note(if simulated {
+            "Select a level or effect to apply it immediately in simulation."
+        } else {
+            "Choose a setting to preview its request."
+        }));
     }
     if blocked {
         details = details.push(caption(format!("Brightness · {} skipped", drafts[0])).color(AMBER));
@@ -409,7 +459,7 @@ fn keyboard(v: &View<'_>, compact: bool) -> Tile {
     details = details
         .push(note(format!("Live firmware persistence · {persistence}")))
         .push(note(
-            "Save stores only your edits in the local profile. Hardware stays unchanged.",
+            "Save stores only your edits in the local profile. It sends no request.",
         ));
     let preview = container(details)
         .padding(12)
@@ -433,6 +483,20 @@ pub fn view(v: &View<'_>) -> Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_confirmed_idle_pair_can_start_a_preview() {
+        use GpuMode::*;
+        for target in GpuMode::ALL {
+            assert!(preview_request(None, target, false).is_none());
+            assert!(preview_request(Some(target), target, false).is_none());
+            assert!(preview_request(Some(Ultimate), target, true).is_none());
+        }
+        assert_eq!(
+            preview_request(Some(Ultimate), Integrated, false),
+            Some(Message::PreviewGpu(Some((Ultimate, Integrated))))
+        );
+    }
+
     #[test]
     fn restart_precedes_final_disable_and_hybrid_is_verified() {
         use GpuMode::*;

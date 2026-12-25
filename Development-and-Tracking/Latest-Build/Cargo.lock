@@ -528,9 +528,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fa617nt-execution"
+version = "0.1.0"
+dependencies = [
+ "fa617nt-telemetry",
+]
+
+[[package]]
 name = "fa617nt-harness"
 version = "0.1.0"
 dependencies = [
+ "fa617nt-execution",
  "fa617nt-telemetry",
  "iced",
  "iced_tiny_skia",

@@ -1,5 +1,5 @@
 //! Local fan profiles. The active ASUS table is read independently of the profile.
-//! Neither selecting a mode nor committing a curve dispatches a device request.
+//! The session dispatches one simulated update after a nonempty save.
 mod editor;
 
 use crate::{
@@ -308,6 +308,7 @@ fn side(v: &View<'_>, selected: usize) -> Tile {
 
 fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
     let fan = FANS[selected];
+    let busy = v.session.busy();
     let local = v.saved(fan.key);
     let prior = v.previous(fan.key);
     let record = SavedFan::parse(local);
@@ -324,19 +325,22 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
     let mut controls = row![
         heading(fan.label),
         space::horizontal(),
-        btn("Auto", auto, Some(fan.save("Auto"))),
+        btn("Auto", auto, (!busy).then(|| fan.save("Auto"))),
         btn(
             "Custom",
             saved.is_some(),
-            curve.map(|p| fan.save(p.saved()))
+            curve.filter(|_| !busy).map(|p| fan.save(p.saved()))
         )
     ]
     .align_y(Center)
     .spacing(5);
     if !local.is_empty() {
-        controls = controls.push(btn("Clear", false, Some(fan.save(""))));
+        controls = controls.push(btn("Clear", false, (!busy).then(|| fan.save(""))));
     }
     let mut body = column![controls].spacing(12);
+    if let Some(reason) = v.session.issue_for(fan.key) {
+        body = body.push(caption(reason).color(AMBER));
+    }
     if record == SavedFan::Invalid {
         body = body.push(
             caption(
@@ -360,6 +364,7 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
             v.profile(),
             points,
             v.quick || v.width < 780.,
+            busy,
         ));
         body = body.push(note(
             "Drag to push neighboring points. Select a pair to adjust it with arrow keys.",
@@ -375,10 +380,10 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
         presets = presets.push(btn(
             name,
             saved == Some(points),
-            Some(fan.save(points.saved())),
+            (!busy).then(|| fan.save(points.saved())),
         ));
     }
-    let undo = (prior != local && v.has_previous(fan.key)).then(|| fan.save(prior));
+    let undo = (!busy && prior != local && v.has_previous(fan.key)).then(|| fan.save(prior));
     let mut commands = Row::new().spacing(5).align_y(Center);
     if !v.quick && v.width >= 860. {
         commands = commands.push(tag("Presets"));
@@ -419,9 +424,11 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
         }
         body = body.push(packet);
     }
-    card(body.push(note(
-        "Saved curves belong to the active profile. Firmware writes are disabled.",
-    )))
+    card(body.push(note(if v.session.simulated() {
+        "Edits save to the active profile and apply in simulation. Clear removes the saved setting only."
+    } else {
+        "Saved curves belong to the active profile. Firmware writes are disabled."
+    })))
 }
 
 pub fn view(v: &View<'_>) -> Tile {

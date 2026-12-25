@@ -354,3 +354,6 @@ fn compositor_activation_cancels_remap_and_ignored_activation_recovers_once() {
     assert_eq!(app.main.page, Page::Graphics);
     assert!(app.activation.is_none());
 }
+
+#[path = "dispatch/tests.rs"]
+mod simulated_actions;

@@ -11,6 +11,8 @@ pub struct Profile {
     pub saved: Values,
     pub draft: Values,
     pub previous: Values,
+    pub applied_cpu: Values,
+    pub last: Option<crate::dispatch::Run>,
     undo: Option<Values>,
 }
 impl Profile {
@@ -35,10 +37,12 @@ impl Profile {
         const EPP: &str = "CPU · EPP";
         const FLOOR: &str = "CPU · Frequency floor (MHz)";
         const CEILING: &str = "CPU · Frequency ceiling (MHz)";
-        let pending = |key: &str| self.draft.contains_key(key);
+        let pending =
+            |key: &str| self.draft.contains_key(key) || self.applied_cpu.contains_key(key);
         let merged = |key: &str| {
             self.draft
                 .get(key)
+                .or_else(|| self.applied_cpu.get(key))
                 .or_else(|| self.saved.get(key))
                 .map(String::as_str)
         };
@@ -105,6 +109,8 @@ impl Profile {
 pub const BUILTINS: [&str; 3] = ["Power saver", "Balanced", "Performance"];
 #[derive(Clone)]
 pub struct Profiles {
+    pub startup: bool,
+    pub reapply: bool,
     pub list: Vec<Profile>,
     pub active: usize,
     pub selected: usize,
@@ -114,6 +120,8 @@ pub struct Profiles {
 impl Default for Profiles {
     fn default() -> Self {
         Self {
+            startup: false,
+            reapply: false,
             list: BUILTINS
                 .iter()
                 .map(|s| Profile::new(s.to_string(), Values::new()))
@@ -309,9 +317,13 @@ impl Quick {
     }
 }
 pub struct Session {
+    pub simulation: crate::dispatch::Simulation,
     pub profiles: Profiles,
     pub hz: u8,
     pub telemetry: Feed,
+    pub presented: Option<std::sync::Arc<fa617nt_telemetry::Store>>,
+    pub frame_at: Option<std::time::Instant>,
+    pub qa_marker: bool,
     pub quick: Quick,
     pub gpu_preview: Option<(GpuMode, GpuMode)>,
     pub recording: Option<String>,
@@ -323,9 +335,13 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            simulation: Default::default(),
             profiles: Profiles::default(),
             hz: 2,
             telemetry: Feed::default(),
+            presented: None,
+            frame_at: None,
+            qa_marker: false,
             quick: Quick::default(),
             gpu_preview: None,
             recording: None,
@@ -337,6 +353,14 @@ impl Default for Session {
     }
 }
 impl Session {
+    pub fn frame_time(&self) -> std::time::Instant {
+        self.frame_at.unwrap_or_else(std::time::Instant::now)
+    }
+    pub fn snapshot(&self) -> std::sync::Arc<fa617nt_telemetry::Store> {
+        self.presented
+            .clone()
+            .unwrap_or_else(|| self.telemetry.snapshot())
+    }
     /// Keep saved settings, previous values, Undo and the tray selection in sync
     /// with the file. Failed saves retain pending drafts for a later retry.
     fn commit_profiles(&mut self, change: impl FnOnce(&mut Profiles) -> String) {
@@ -351,6 +375,18 @@ impl Session {
                     self.error = Some(format!("{err}. Profile change cancelled."));
                 }
             }
+        }
+    }
+    pub fn set_auto(&mut self, startup: bool, value: bool) {
+        if self.simulated() {
+            self.commit_profiles(|profiles| {
+                if startup {
+                    profiles.startup = value;
+                } else {
+                    profiles.reapply = value;
+                }
+                String::new()
+            });
         }
     }
     pub fn manage(&mut self, op: Manage) {
@@ -411,6 +447,13 @@ impl Session {
             return;
         }
         self.update_active(|p| {
+            if group == "CPU · " {
+                for (key, value) in std::mem::take(&mut p.applied_cpu) {
+                    if !p.draft.contains_key(&key) {
+                        p.save(key, value);
+                    }
+                }
+            }
             for (key, value) in p.draft.clone() {
                 if key.starts_with(group) {
                     p.save(key, value);
@@ -421,6 +464,9 @@ impl Session {
     pub fn reset_group(&mut self, group: &str, load: bool) {
         self.notice.clear();
         let p = self.profiles.current_mut();
+        if group == "CPU · " {
+            p.applied_cpu.clear();
+        }
         p.draft.retain(|key, _| !key.starts_with(group));
         if load {
             p.draft.extend(

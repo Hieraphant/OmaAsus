@@ -2,7 +2,6 @@
 pub(crate) mod plot;
 use crate::{
     Message, Session, Surface,
-    model::Profiles,
     telemetry::{CPU_FAN, Demand, GPU_FAN, Reading, Store, Value},
     ui::{AMBER, LINE, MINT, MUTED, PANEL, WHITE, action, box_style, caption},
 };
@@ -52,9 +51,20 @@ fn separator(height: u32) -> Tile {
         .into()
 }
 
-// No messages are attached to hardware controls until a writer
-// and its verification path exist. Selection shows session or readback only.
-fn choices<'a>(labels: impl IntoIterator<Item = &'a str>, selected: Option<usize>) -> Tile {
+// OS power mode is a one-shot command. There is deliberately no state to
+// highlight for it. Keyboard selection comes from shared live readback.
+const OS_MODES: [(&str, &str); 3] = [
+    ("Power saver", "power-saver"),
+    ("Balanced", "balanced"),
+    ("Performance", "performance"),
+];
+const LEVELS: [&str; 4] = ["Off", "Low", "Med", "High"];
+
+fn choices(
+    labels: impl IntoIterator<Item = &'static str>,
+    selected: Option<usize>,
+    action: impl Fn(usize) -> Option<Message>,
+) -> Tile {
     let mut row = Row::new().spacing(5);
     for (i, label) in labels.into_iter().enumerate() {
         let active = selected == Some(i);
@@ -62,14 +72,28 @@ fn choices<'a>(labels: impl IntoIterator<Item = &'a str>, selected: Option<usize
             button(text(label.to_owned()).size(12).width(Fill).align_x(Center))
                 .width(Fill)
                 .padding([7, 1])
-                .style(move |_, _| button::Style {
-                    background: Some(if active { color!(0x274c3d) } else { PANEL }.into()),
+                .on_press_maybe(action(i))
+                .style(move |_, status| button::Style {
+                    background: Some(
+                        if active {
+                            color!(0x274c3d)
+                        } else if status == button::Status::Hovered {
+                            LINE
+                        } else {
+                            PANEL
+                        }
+                        .into(),
+                    ),
                     border: Border {
                         color: if active { MINT } else { color!(0x364b42) },
                         width: 1.,
                         radius: 5.into(),
                     },
-                    text_color: if active { WHITE } else { color!(0x93a79d) },
+                    text_color: if active || status != button::Status::Disabled {
+                        WHITE
+                    } else {
+                        MUTED
+                    },
                     ..Default::default()
                 }),
         );
@@ -137,6 +161,23 @@ impl Metric {
     }
 }
 
+fn os_actions(ready: bool) -> Tile {
+    choices(OS_MODES.map(|(label, _)| label), None, |i| {
+        ready.then_some(Message::SetOs(OS_MODES[i].1))
+    })
+}
+
+fn brightness_actions(ready: bool, level: Metric, max: Metric) -> Tile {
+    let supported = |i: usize| match max {
+        Metric::Valid(m) => crate::asus::brightness_supported(i as u8, Some(m)),
+        _ => false,
+    };
+    let selected = (0..LEVELS.len()).find(|&i| supported(i) && level == Metric::Valid(i as f64));
+    choices(LEVELS, selected, |i| {
+        (ready && supported(i)).then_some(Message::Brightness(LEVELS[i]))
+    })
+}
+
 struct Dashboard<'a> {
     store: &'a Arc<Store>,
     now: Instant,
@@ -194,7 +235,8 @@ impl Dashboard<'_> {
         .into()
     }
 
-    fn profile(&self, active: &Profiles) -> Tile {
+    fn profile(&self, session: &Session) -> Tile {
+        let active = &session.profiles;
         let helper = match self.reading("system.helper") {
             None => "Checking",
             Some(r) if r.stale => "Stale",
@@ -205,7 +247,7 @@ impl Dashboard<'_> {
         };
         let helper_ink = if helper == "Running" { MINT } else { MUTED };
         column![
-            row![tag("Local profile"), space::horizontal(),]
+            row![tag("Active app profile"), space::horizontal(),]
                 .extend((!self.quick).then(|| {
                     text(format!("Helper · {helper}"))
                         .size(12)
@@ -223,36 +265,21 @@ impl Dashboard<'_> {
                         .map(|(i, p)| crate::panel::btn(
                             &p.name,
                             i == active.active,
-                            Some(Message::SelectProfile(p.name.clone()))
+                            (!session.busy()).then(|| Message::SelectProfile(p.name.clone()))
                         ))
                 )
                 .wrap(),
-            row![
-                text("No profile applied yet").size(12).color(MUTED),
-                space::horizontal(),
-                button(text("Retry").size(11))
-                    .padding([2, 6])
-                    .style(|_, _| button::Style {
-                        text_color: color!(0x869e93),
-                        background: Some(LINE.into()),
-                        border: Border::default().rounded(4),
-                        ..Default::default()
-                    })
-            ]
-            .align_y(Center),
+            crate::panel::outcome(session),
         ]
         .spacing(if self.quick { 6 } else { 10 })
         .width(Fill)
         .into()
     }
 
-    fn controls(&self) -> Tile {
+    fn controls(&self, session: &Session) -> Tile {
+        let ready = session.simulated() && !session.busy();
         let level = self.metric("keyboard.brightness");
         let max = self.metric("keyboard.max_brightness");
-        let selected = match (level, max) {
-            (Metric::Valid(value), Metric::Valid(3.)) => Some(value as usize),
-            _ => None,
-        };
         let readback = match (level, max) {
             (Metric::Valid(v), Metric::Valid(m)) => format!("{v} / {m}"),
             (Metric::Valid(v), _) => format!("{v} · Max {}", max.label("", 0)),
@@ -263,15 +290,19 @@ impl Dashboard<'_> {
                 row![
                     tag("OS power mode"),
                     space::horizontal(),
-                    caption("Read-only")
+                    caption(if session.simulated() {
+                        "Manual · Untracked"
+                    } else {
+                        "Read-only"
+                    })
                 ],
-                choices(["Power saver", "Balanced", "Performance"], None),
+                os_actions(ready),
                 row![
                     tag("Keyboard brightness"),
                     space::horizontal(),
                     caption(readback)
                 ],
-                choices(["Off", "Low", "Med", "High"], selected),
+                brightness_actions(ready, level, max),
             ]
             .spacing(6),
             true,
@@ -320,18 +351,18 @@ impl Dashboard<'_> {
         .into()
     }
 
-    fn top(&self, profile: &Profiles) -> Tile {
+    fn top(&self, session: &Session) -> Tile {
         if self.quick {
             return column![
-                panel(self.profile(profile), true),
-                self.controls(),
+                panel(self.profile(session), true),
+                self.controls(session),
                 panel(self.thermal(), true)
             ]
             .spacing(7)
             .into();
         }
         let top = row![
-            container(self.profile(profile)).width(FillPortion(4)),
+            container(self.profile(session)).width(FillPortion(4)),
             separator(88),
             container(self.thermal()).width(FillPortion(6)),
         ]
@@ -595,7 +626,7 @@ pub(super) fn content(
     };
     column![
         header,
-        dash.top(&session.profiles),
+        dash.top(session),
         dash.pairs(),
         dash.trends(),
         bottom
@@ -618,6 +649,58 @@ mod tests {
             sleeping: false,
             age: Duration::ZERO,
             last_good_age: None,
+        }
+    }
+
+    #[test]
+    fn quick_dispatches_one_manual_command_and_respects_unavailable_maxima() {
+        use iced::{
+            Event, Renderer, Size,
+            advanced::{Layout, Shell, clipboard, layout, mouse, widget::Tree},
+        };
+        let renderer = Renderer::new(Font::DEFAULT, iced::Pixels(16.));
+        let click = |mut tile: Tile, index: usize| {
+            let mut tree = Tree::empty();
+            tree.diff(tile.as_widget());
+            let widget = tile.as_widget_mut();
+            let limits = layout::Limits::new(Size::ZERO, Size::new(340., 120.));
+            let node = widget.layout(&mut tree, &renderer, &limits);
+            let cursor = mouse::Cursor::Available(node.children()[index].bounds().center());
+            let mut messages = vec![];
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                widget.update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    Layout::new(&node),
+                    cursor,
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &node.bounds(),
+                );
+            }
+            messages
+        };
+        for (i, mode) in ["power-saver", "balanced", "performance"]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(click(os_actions(true), i), [Message::SetOs(mode)]);
+            assert!(click(os_actions(false), i).is_empty());
+        }
+        let low = Metric::Valid(1.);
+        let max = Metric::Valid(2.);
+        assert_eq!(
+            click(brightness_actions(true, low, max), 2),
+            [Message::Brightness("Med")]
+        );
+        assert!(click(brightness_actions(true, low, max), 3).is_empty());
+        assert!(click(brightness_actions(false, low, max), 1).is_empty());
+        for bad in [Metric::Stale, Metric::Unavailable, Metric::Valid(2.5)] {
+            assert!(click(brightness_actions(true, low, bad), 0).is_empty());
         }
     }
 

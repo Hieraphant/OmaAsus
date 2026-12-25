@@ -245,7 +245,33 @@ pub struct Reading<'a> {
     pub last_good_age: Option<Duration>,
 }
 
+impl Frame {
+    fn simulate(&mut self, values: &BTreeMap<String, Value>) {
+        let asleep =
+            matches!(values.get("rx.status"),Some(Value::Text(state)) if state=="suspended");
+        for (key, field) in &mut self.fields.0 {
+            if asleep && key.starts_with("rx.") && key != "rx.status" && key != "rx.identity" {
+                field.value = Err("Discrete GPU sleeping".into());
+            } else if field.value.is_ok()
+                && let Some(value) = values.get(key)
+            {
+                field.value = Ok(value.clone());
+            }
+        }
+    }
+}
+
 impl Store {
+    /// Project simulated register updates without advancing the sampling
+    /// clock, inserting history or fabricating a missing source.
+    pub fn with_simulated(&self, values: &BTreeMap<String, Value>) -> Self {
+        let mut store = self.clone();
+        for frame in store.frames.values_mut() {
+            frame.simulate(values);
+        }
+        store
+    }
+
     fn apply(&mut self, frame: Frame) {
         let group = frame.group;
         if self

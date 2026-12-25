@@ -3,8 +3,9 @@
 Dashboard, Processor, Graphics, Cooling, ASUS and Settings share one
 read-only telemetry service with Quick. **Sources** shows the origin and
 age of each field. Both windows and the tray share one local profile.
-Hardware actions are inactive. The editors can save local requests without
-calling a helper, changing firmware or tracking OS power mode.
+Only `--simulate` enables execution. It changes an in-memory register bank.
+Live and fixture sessions remain read-only at the device boundary. Local
+profile editing never requires a helper or tracks the current OS power mode.
 [Checklist v3](../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html),
 the [hardware paths](../../Verified-Hardware-and-Checklist/Hardware-Paths)
 and the [installed software baseline](../../Install-Build-Directions/Installed-Software.md)
@@ -36,7 +37,7 @@ for the branch responsibilities and checks.
 | Command | Behavior |
 | --- | --- |
 | `omaasus` | Linux readback on the FA617NT, using the signed-in account |
-| `omaasus --simulate` | In-memory demonstration through the same parsers |
+| `omaasus --simulate` | Synthetic readings through the same parsers, virtual controls and isolated preferences |
 | `omaasus --fixture DIR` | Replay a directory mirroring `proc/` and `sys/`, with optional `ryzenadj.txt`, `services/helper` and `services/ppd` at its root |
 | `omaasus toggle` | Show or hide Quick, starting in live mode if no owner exists |
 
@@ -79,15 +80,46 @@ the detailed readings on that surface. **Hide sources** returns to the
 graphs. The RX's runtime state applies to its own sensors. A sleeping
 RX can still have a valid skin reading from RyzenAdj.
 
-The highlighted profile is the local editing target. No hardware settings
-are applied. Retry, manual OS mode and immediate brightness changes remain
-inactive. Quick shows the current keyboard brightness when available.
+The highlighted profile is the editing target. In simulation, clicking a profile
+on either Dashboard or in the tray also applies its saved settings. Quick can
+send a single untracked OS power command or change keyboard brightness.
+**Use locally** in Settings switches the editing target without activation.
+
+## Exercise a simulated change
+
+1. Quit any existing instance. Launch `omaasus --simulate`. Both windows
+   show **Simulation**. Use **Settings → Manage profiles** in compact Quick.
+2. Save a CPU fan preset in Cooling. In Processor save a core boost increase.
+   Add an independent RX cap using the displayed wattage bounds.
+3. In Settings choose **Fail** for the next simulated command, then activate
+   that profile. The fan fails, the dependent increase waits and the RX
+   request can succeed. **Retry** in the other window rechecks the affected
+   requests against the current settings. Completed and write-only commands
+   stay out of the retry batch. **Mismatch** and **Unavailable** exercise
+   the other recovery paths. Unknown or invalid settings remain unapplied.
+4. Startup and event reapplication are separate opt-ins, both initially off.
+   **Resume** and **Charger change** inject events. Opening or refreshing a
+   window never triggers startup. No host power event listener is registered.
+5. Preview a GPU Mode change on ASUS. **Apply change** verifies the starting
+   pair. **Simulate restart** advances a pending MUX request within this
+   session. It never restarts Linux. Quitting discards virtual device state,
+   pending transitions, faults, drafts and results.
+
+[fa617nt-execution](execution) is independent of Iced. Its only dependency
+is [fa617nt-telemetry](telemetry). One session owns the engine and dispatches
+actions from both windows and the tray. The engine receives a fresh shared
+snapshot and a typed request, validates the profile keys, then compares
+virtual register readbacks to the request. It never runs a utility or opens
+a device. The simulation models control state. Changing a cap or toggling
+SMT does not synthesize a new thermal response or CPU topology.
 
 ## Using the device pages
 
 - **Processor** keeps native CPU edits separate from the RyzenAdj editor.
   Revert affects CPU edits only. Load profile draft and Clear draft affect
   the 15 power and thermal fields and the optional behavior command only.
+  Apply sends explicit CPU edits, and Save can retain the last confirmed
+  edits after Apply. RyzenAdj applies the behavior first and retains its draft.
   A reported LIMIT is distinct from a live VALUE and from the draft.
 - **Graphics** keeps drafts by PCI address. Quick has one adapter selector
   and an expandable details section. Discard draft reloads saved requests.
@@ -97,24 +129,27 @@ inactive. Quick shows the current keyboard brightness when available.
 - **Cooling** edits one fan at a time. Drag any handle horizontally or
   vertically to push its neighbors. Arrow keys edit the selected point.
   Release, presets and explicit Auto save only the selected fan locally.
-  The live mode and active firmware table stay visible separately.
+  Simulation queues one fan update for each such action. The save and
+  device results are separate. Clear removes the saved request.
 - **ASUS** previews transitions and restart requirements. Cancel or a
   changed starting pair discards the preview. Keyboard drafts can be saved
-  independently. Unknown effects remain unspecified.
+  independently. Simulated lighting clicks act immediately. The temporary
+  animation uses persistence zero. Unknown effects remain unspecified.
 - **Settings** offers profile inspection, creation, duplication, renaming,
   default selection and deletion of custom profiles. Choose **Use locally**
   or select a profile from a Dashboard or the tray to switch editing targets.
   Saving CPU, RyzenAdj or GPU requests merges filled values. Remove individual
   entries or clear the saved settings in Settings. Undo restores the previous
-  saved entries. Clearing leaves drafts intact. Hardware activation and
-  automatic reapplication remain off.
+  saved entries. Clearing leaves drafts and device state intact.
 
 Live sessions store explicit saves, profile selection, sampling rate and Quick
 preferences in `$XDG_CONFIG_HOME/omaasus/fa617nt-v1.tsv` (normally
 `~/.config/omaasus/fa617nt-v1.tsv`). This separate versioned file leaves the
 original application's config untouched. The app reports load and save errors.
 It does not replace invalid files. Drafts and Undo history are session-only.
-Simulation and fixture modes keep all preferences and profiles in memory.
+Simulation uses `omaasus/simulation/fa617nt-v1.tsv` under the same config
+root. It accepts the existing format with an optional trailing events row
+for the startup and reapply switches. Fixtures keep all edits in memory.
 
 Quick has a 360–640 px width and a maximum height with a Screen setting.
 Position and margins are compositor requests. Wayland may place the window
@@ -186,8 +221,12 @@ There is no hardware writer or restart command in this build.
 
 ## Acquisition and limits
 
-One background clock schedules reads for the entire process. Repaints
-consume the newest snapshot independently. At the default 2 Hz the
+One background clock schedules reads for the entire process. A native
+publication wakes the UI. Both visible windows render the same immutable
+snapshot and evaluate freshness at the same instant. If rendering is slow,
+they can skip intermediate displays together. A window that stops drawing
+gets a one-second grace period before its sibling can advance independently.
+The acquisition and history clock never waits for a paint. At the default 2 Hz the
 native interval is 500 ms. Change it from Settings in either window.
 The coordinator coalesces due groups, caches reads and errors for that
 poll, and skips overlapping work. A visible consumer in either window
@@ -217,6 +256,6 @@ share the same read and result. Settings Re-check coalesces inventory and servic
   samples per tracked channel in memory. Fan peak labels describe this
   session only.
 
-The current views expose the readbacks for verification. Device controls,
-profile persistence, write authorization and release packaging are outside
-this objective.
+The simulated execution tests do not establish physical readback, device
+write authorization, helper policy or release readiness. See the
+[H008 verification record](../Registers/Build-Register-Tracker/H008/Verification.md).

@@ -47,6 +47,7 @@ struct Delivery {
 
 #[derive(Default)]
 struct Refresh {
+    simulated: Mutex<BTreeMap<String, Value>>,
     platform: AtomicBool,
     graphics: AtomicBool,
     inventory: AtomicBool,
@@ -69,6 +70,16 @@ impl Feed {
             mode,
             ..Self::default()
         }
+    }
+
+    /// Only the synthetic reader accepts virtual device state. A live or
+    /// fixture feed cannot be converted into a writer through this API.
+    pub fn simulate(&self, values: &BTreeMap<String, Value>) -> bool {
+        if self.mode != Mode::Simulation {
+            return false;
+        }
+        self.refresh.simulated.lock().unwrap().clone_from(values);
+        true
     }
 
     pub fn mode(&self) -> &Mode {
@@ -170,8 +181,14 @@ async fn serve(
                 }
             }
             Some(joined)=pending.join_next_with_id(), if !pending.is_empty()=>{
-                let (id, result) = joined.unwrap_or_else(|e| (e.id(), Err(e.to_string())));
+                let (id, mut result) = joined.unwrap_or_else(|e| (e.id(), Err(e.to_string())));
                 let job = active.remove(&id).expect("registered telemetry job");
+                if mode == Mode::Simulation && let Ok(frames)=&mut result {
+                    let values=refresh.simulated.lock().unwrap();
+                    if !values.is_empty() {
+                        for frame in frames { frame.simulate(&values); }
+                    }
+                }
                 engine.receive(Delivery { job, result });
                 if publish.send(Arc::new(engine.store.clone())).is_err(){break}
             }

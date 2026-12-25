@@ -103,7 +103,7 @@ fn quick_profiles(v: &View<'_>) -> Tile {
         current = current.push(btn(
             &item.name,
             i == p.active,
-            Some(Message::SelectProfile(item.name.clone())),
+            (!v.session.busy()).then(|| Message::SelectProfile(item.name.clone())),
         ));
         default = default.push(btn(
             &item.name,
@@ -196,11 +196,16 @@ fn profiles(v: &View<'_>) -> Tile {
         tools = tools.push(btn(
             "Use locally",
             false,
-            Some(Message::SelectProfile(selected.name.clone())),
+            (!v.session.busy()).then(|| Message::UseLocal(selected.name.clone())),
         ));
     }
     tools = tools
-        .push(btn("Activate", false, None))
+        .push(btn(
+            "Activate",
+            false,
+            (v.session.simulated() && !v.session.busy())
+                .then(|| Message::SelectProfile(selected.name.clone())),
+        ))
         .push(manage("Duplicate", Manage::Duplicate))
         .push(btn(
             "Make default",
@@ -235,21 +240,82 @@ fn profiles(v: &View<'_>) -> Tile {
         }
     }
     body = body.push(tools.wrap()).push(clear.wrap());
-    if !matches!(v.session.telemetry.mode(), crate::telemetry::Mode::Live) {
-        body = body.push(note("Simulation and fixture changes last until Quit."));
+    if matches!(
+        v.session.telemetry.mode(),
+        crate::telemetry::Mode::Fixture(_)
+    ) {
+        body = body.push(note("Fixture changes last until Quit."));
     }
     body.into()
 }
-fn apply() -> Tile {
-    column![
+fn apply(v: &View<'_>) -> Tile {
+    use fa617nt_execution::Fault;
+    let p = &v.session.profiles;
+    let sim = v.session.simulated();
+    let available = sim && !v.session.busy();
+    let toggle = |label: &str, startup: bool, active: bool| {
+        btn(
+            format!("{label}  ·  {}", if active { "On" } else { "Off" }),
+            active,
+            available.then_some(Message::SetAuto {
+                startup,
+                enabled: !active,
+            }),
+        )
+    };
+    let mut body=column![
         tag("Profile behavior"),
-        note("Use locally selects the profile for editing. Hardware actions are disabled."),
-        btn("Apply once at startup  ·  Off", false, None),
-        btn("Reapply on resume or charger change  ·  Off", false, None),
+        note(if sim {"Activate applies saved settings to simulated devices. Use locally only selects a profile."} else {"Use locally selects a profile. Execution requires simulation."}),
+        toggle("Apply once at startup",true,sim&&p.startup),
+        toggle("Reapply on resume or charger change",false,sim&&p.reapply),
         note("OS power mode stays independent of app profiles.")
-    ]
-    .spacing(9)
-    .into()
+    ].spacing(8);
+    if sim {
+        body = body
+            .push(tag("Simulate an event"))
+            .push(
+                row![
+                    btn(
+                        "Resume",
+                        false,
+                        available.then_some(Message::SimulateEvent("Resume"))
+                    ),
+                    btn(
+                        "Charger change",
+                        false,
+                        available.then_some(Message::SimulateEvent("Charger change"))
+                    )
+                ]
+                .spacing(5)
+                .wrap(),
+            )
+            .push(tag("Next device command"))
+            .push(
+                row![
+                    btn(
+                        "Fail",
+                        false,
+                        available.then_some(Message::Inject(Fault::Fail))
+                    ),
+                    btn(
+                        "Mismatch",
+                        false,
+                        available.then_some(Message::Inject(Fault::Mismatch))
+                    ),
+                    btn(
+                        "Unavailable",
+                        false,
+                        available.then_some(Message::Inject(Fault::Unavailable))
+                    )
+                ]
+                .spacing(5)
+                .wrap(),
+            )
+            .push(note(
+                "Simulation uses separate preferences. Quitting resets simulated devices.",
+            ));
+    }
+    body.into()
 }
 fn helper(v: &View<'_>) -> Tile {
     let key = "Setup guide";
@@ -448,7 +514,7 @@ pub fn view(v: &View<'_>) -> Tile {
     ].spacing(7));
     if v.quick {
         let profiles = if v.expanded("Manage profiles") {
-            card(column![profiles(v), apply()].spacing(9))
+            card(column![profiles(v), apply(v)].spacing(9))
         } else {
             quick_profiles(v)
         };
@@ -480,7 +546,7 @@ pub fn view(v: &View<'_>) -> Tile {
             card(
                 row![
                     iced::widget::container(profiles(v)).width(iced::FillPortion(3)),
-                    iced::widget::container(apply()).width(iced::FillPortion(2))
+                    iced::widget::container(apply(v)).width(iced::FillPortion(2))
                 ]
                 .spacing(24)
             ),
@@ -492,7 +558,7 @@ pub fn view(v: &View<'_>) -> Tile {
     } else {
         column![
             card(profiles(v)),
-            card(apply()),
+            card(apply(v)),
             quick(v),
             left,
             inventory(v)

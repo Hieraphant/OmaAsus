@@ -344,9 +344,9 @@ pub fn content(
     wide: bool,
 ) -> Element<'static, Message> {
     let quick = surface == Surface::Quick;
-    let snapshot = session.telemetry.snapshot();
+    let snapshot = session.snapshot();
     let store = snapshot.as_ref();
-    let now = Instant::now();
+    let now = session.frame_time();
     if page == Page::Dashboard && !sources {
         return crate::dashboard::content(&snapshot, session, surface, now, demand, wide);
     }

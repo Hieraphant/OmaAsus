@@ -208,6 +208,9 @@ fn power(v: &View<'_>, bounds: Bounds) -> Tile {
         hint
     ]
     .spacing(9);
+    if let Some(reason) = v.session.issue_for(&key) {
+        body = body.push(caption(reason).color(AMBER));
+    }
     if verified {
         for (key, name) in [
             ("rx.power", "Draw"),
@@ -264,6 +267,9 @@ fn performance(v: &View<'_>, gpu: Adapter) -> Tile {
         choices.wrap(),
     ]
     .spacing(6);
+    if let Some(reason) = v.session.issue_for(&requested) {
+        group = group.push(caption(reason).color(AMBER));
+    }
     if let Some(reason) = v.problem(&gpu.key("mode")) {
         group = group.push(note(reason));
     }
@@ -461,7 +467,21 @@ fn controls(v: &View<'_>, gpu: Adapter, bounds: Bounds) -> Tile {
     };
     let mode_only = save.is_some() && !cap.is_empty() && !bounds.is_ok_and(|b| b.accepts(cap));
     let mut buttons = row![
-        btn("Apply", false, None),
+        btn(
+            if mode_only {
+                "Apply mode only"
+            } else {
+                "Apply"
+            },
+            false,
+            (save.is_some() && v.session.simulated() && !v.session.busy()).then_some(
+                if mode_only {
+                    Message::ApplyMode(gpu.group())
+                } else {
+                    Message::ApplyGroup(gpu.group())
+                }
+            )
+        ),
         btn(
             if mode_only {
                 "Save mode only"

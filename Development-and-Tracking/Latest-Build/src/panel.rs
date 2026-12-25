@@ -198,11 +198,11 @@ pub fn content(
     width: f32,
     folds: &BTreeSet<&'static str>,
 ) -> Tile {
-    let store = session.telemetry.snapshot();
+    let store = session.snapshot();
     let quick = surface == Surface::Quick;
     let v = View {
         store: &store,
-        now: Instant::now(),
+        now: session.frame_time(),
         demand,
         width,
         quick,
@@ -231,7 +231,12 @@ pub fn content(
                 v.profile()
             )),
             space::horizontal(),
-            caption("Hardware read-only").color(AMBER)
+            caption(if session.simulated() {
+                "Simulated devices"
+            } else {
+                "Hardware read-only"
+            })
+            .color(AMBER)
         ]
         .spacing(6)
     ]
@@ -239,6 +244,11 @@ pub fn content(
     let mut info = column![].spacing(4);
     if !session.notice.is_empty() {
         info = info.push(note(&session.notice));
+    }
+    if session.simulated()
+        && (session.busy() || session.result(true).is_some() || session.result(false).is_some())
+    {
+        info = info.push(outcome(session));
     }
     body.push(info)
         .push(match page {
@@ -251,4 +261,59 @@ pub fn content(
         })
         .width(Fill)
         .into()
+}
+/// Keep the profile result available after independent, manual actions.
+pub fn outcome(session: &Session) -> Tile {
+    use fa617nt_execution::Outcome;
+    if !session.simulated() {
+        return note("Local selection only · Hardware read-only");
+    }
+    let mut body = column![].spacing(4);
+    let mut empty = true;
+    if let Some(label) = session.pending_action() {
+        body = body.push(caption(format!("Applying · {label} …")).color(AMBER));
+        empty = false;
+    }
+    for profile in [true, false] {
+        let Some(run) = session.result(profile) else {
+            continue;
+        };
+        empty = false;
+        let retry = session.retry_request(run).is_some();
+        let ink = if run
+            .report
+            .items
+            .iter()
+            .all(|i| i.outcome == Outcome::Applied)
+        {
+            MINT
+        } else {
+            AMBER
+        };
+        let mut summary = row![
+            text(format!("{}  ·  {}", run.label, run.report.summary()))
+                .size(12)
+                .color(ink)
+                .width(Fill)
+        ]
+        .align_y(Center)
+        .spacing(5);
+        if retry {
+            summary = summary.push(btn(
+                "Retry",
+                false,
+                (!session.busy()).then_some(Message::Retry(profile)),
+            ));
+        }
+        body = body.push(summary);
+        for item in &run.report.items {
+            if item.outcome != Outcome::Applied {
+                body = body.push(note(format!("{} · {}", item.key, item.reason)));
+            }
+        }
+    }
+    if empty {
+        return note("Simulation · No settings applied");
+    }
+    body.into()
 }

@@ -13,11 +13,12 @@ use iced::{
 };
 use iced_tiny_skia::graphics::geometry::{Frame, LineJoin, Path, Renderer as _, Stroke, Text};
 
-pub(super) fn plot(fan: Fan, profile: &str, points: Curve, compact: bool) -> Tile {
+pub(super) fn plot(fan: Fan, profile: &str, points: Curve, compact: bool, busy: bool) -> Tile {
     Element::new(Editor {
         fan,
         profile: profile.to_owned(),
         points,
+        busy,
         height: if compact { 251. } else { 348. },
     })
 }
@@ -26,6 +27,7 @@ struct Editor {
     fan: Fan,
     profile: String,
     points: Curve,
+    busy: bool,
     height: f32,
 }
 
@@ -219,7 +221,7 @@ impl Widget<Message, Theme, Renderer> for Editor {
         let state = tree.state.downcast_mut::<State>();
         if state.key != self.fan.key || state.profile != self.profile {
             tree.state = self.state();
-        } else if state.original != self.points {
+        } else if self.busy || state.original != self.points {
             // A simultaneous edit in the other window invalidates this gesture.
             state.drag = None;
             state.original = self.points;
@@ -237,6 +239,12 @@ impl Widget<Message, Theme, Renderer> for Editor {
         viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
+        if self.busy && !matches!(event, Event::Window(window::Event::Unfocused)) {
+            // Never queue a second edit while the session applies a previous
+            // change, including a gesture begun in the other window.
+            state.drag = None;
+            return;
+        }
         let bounds = layout.bounds();
         let chart = Chart::new(bounds);
         let mut commit = None;
@@ -320,6 +328,9 @@ impl Widget<Message, Theme, Renderer> for Editor {
         viewport: &Rectangle,
         _: &Renderer,
     ) -> mouse::Interaction {
+        if self.busy {
+            return mouse::Interaction::None;
+        }
         if tree.state.downcast_ref::<State>().drag.is_some() {
             return mouse::Interaction::Grabbing;
         }
@@ -391,6 +402,7 @@ mod tests {
             fan: FANS[1],
             profile: "Balanced".into(),
             points: PRESETS[1].1,
+            busy: false,
             height: 251.,
         };
         let node = layout::Node::new(Size::new(330., editor.height));
@@ -401,7 +413,8 @@ mod tests {
         let chart = Chart::new(layout.bounds());
         let origin = chart.position(editor.points.0[0]) + offset;
         let top = chart.position((30, 100)) + offset;
-        let mut send = |event: Event, position: Point| {
+        let mut send = |event: Event, position: Point, busy: bool| {
+            editor.busy = busy;
             let mut msgs = Vec::new();
             editor.update(
                 &mut tree,
@@ -418,16 +431,19 @@ mod tests {
         let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let moved = Event::Mouse(mouse::Event::CursorMoved { position: top });
         let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-        assert!(send(press.clone(), origin).is_empty());
-        assert!(send(moved.clone(), top).is_empty());
-        assert!(send(Event::Window(window::Event::Unfocused), top).is_empty());
-        assert!(send(release.clone(), top).is_empty());
-        assert!(send(press, origin).is_empty());
-        assert!(send(moved, top).is_empty());
+        assert!(send(press.clone(), origin, false).is_empty());
+        assert!(send(moved.clone(), top, false).is_empty());
+        assert!(send(Event::Window(window::Event::Unfocused), top, false).is_empty());
+        assert!(send(release.clone(), top, false).is_empty());
+        assert!(send(press.clone(), origin, false).is_empty());
+        assert!(send(moved.clone(), top, true).is_empty());
+        assert!(send(release.clone(), top, false).is_empty());
+        assert!(send(press, origin, false).is_empty());
+        assert!(send(moved, top, false).is_empty());
         assert_eq!(
-            send(release.clone(), top),
+            send(release.clone(), top, false),
             vec![FANS[1].save(PRESETS[1].1.moved(0, 30, 100).saved())]
         );
-        assert!(send(release, top).is_empty());
+        assert!(send(release, top, false).is_empty());
     }
 }

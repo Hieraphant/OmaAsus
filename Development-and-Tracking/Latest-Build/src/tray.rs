@@ -96,7 +96,7 @@ impl Tray for Item {
             Self::action("Toggle Quick", Message::ToggleQuick),
             MenuItem::Separator,
             StandardItem {
-                label: "App profiles · Local only".into(),
+                label: "App profiles".into(),
                 enabled: false,
                 ..Default::default()
             }

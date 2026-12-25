@@ -1,5 +1,5 @@
 //! Local preferences only. Decode a complete, versioned document before
-//! updating the session. Settings remain inert strings until a user loads them.
+//! updating the session. Simulation has an isolated preferences directory.
 use super::{BUILTINS, Profile, Profiles, Quick, Session, Values, valid_name};
 use std::{
     collections::BTreeSet,
@@ -43,6 +43,13 @@ fn encode(s: &Session) -> String {
         for (key, value) in &profile.saved {
             text.push_str(&format!("set\t{key}\t{value}\n"));
         }
+    }
+    if s.simulated() && (p.startup || p.reapply) {
+        text.push_str(&format!(
+            "events\t{}\t{}\n",
+            u8::from(p.startup),
+            u8::from(p.reapply)
+        ));
     }
     text
 }
@@ -126,6 +133,13 @@ fn decode(text: &str) -> Option<(u8, Quick, Profiles)> {
         }
         list.push(Profile::new(name.to_string(), saved));
     }
+    let (startup, reapply) = match lines.next() {
+        None | Some("events\t0\t0") => (false, false),
+        Some("events\t1\t0") => (true, false),
+        Some("events\t0\t1") => (false, true),
+        Some("events\t1\t1") => (true, true),
+        _ => return None,
+    };
     if lines.next().is_some() {
         return None;
     }
@@ -134,6 +148,8 @@ fn decode(text: &str) -> Option<(u8, Quick, Profiles)> {
         hz,
         quick,
         Profiles {
+            startup,
+            reapply,
             list,
             active,
             selected: active,
@@ -198,7 +214,7 @@ impl Session {
             env::var_os("HOME").map(PathBuf::from),
         );
         match path {
-            Some(path)=>self.restore_from(path),
+            Some(path)=>self.restore_from(if self.simulated(){path.with_file_name("simulation").join("fa617nt-v1.tsv")} else {path}),
             None=>self.error=Some("Preferences are session-only. Set XDG_CONFIG_HOME or HOME to an absolute directory.".into()),
         }
     }

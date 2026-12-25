@@ -1,4 +1,7 @@
 mod activation;
+mod dispatch;
+mod presentation;
+use fa617nt_execution::{Fault, Request};
 mod asus;
 mod cooling;
 mod dashboard;
@@ -50,8 +53,17 @@ fn main() -> iced::Result {
                 ..App::default()
             };
             app.session.telemetry = telemetry::Feed::new(mode.clone());
-            if mode == Mode::Live {
+            if matches!(mode, Mode::Live | Mode::Simulation) {
                 app.session.restore();
+            }
+            if mode == Mode::Simulation {
+                app.session.qa_marker = std::env::var("OMAASUS_QA").as_deref() == Ok("1");
+                if let Some(hz) = std::env::var("OMAASUS_QA_HZ")
+                    .ok()
+                    .and_then(|s| s.parse::<u8>().ok())
+                {
+                    app.session.hz = hz.clamp(1, 5);
+                }
             }
             app
         },
@@ -119,6 +131,19 @@ enum Message {
     Closed(window::Id),
     TrayAvailable(bool),
     SelectProfile(String),
+    UseLocal(String),
+    ApplyGroup(&'static str),
+    ApplyMode(&'static str),
+    Panel(bool),
+    Brightness(&'static str),
+    SetOs(&'static str),
+    ApplyGpu(telemetry::GpuMode, telemetry::GpuMode),
+    Restart,
+    SimulateEvent(&'static str),
+    SetAuto { startup: bool, enabled: bool },
+    Inject(Fault),
+    Finish(u64),
+    Retry(bool),
     Fold(Surface, &'static str),
     PreviewGpu(Option<(telemetry::GpuMode, telemetry::GpuMode)>),
     Recheck,
@@ -154,6 +179,7 @@ struct Window {
 
 #[derive(Default)]
 struct App {
+    presentation: presentation::Presentation,
     launch: Launch,
     started: bool,
     main: Window,
@@ -182,8 +208,6 @@ impl App {
         }
         Subscription::batch([
             activation,
-            // Repaint only. The worker owns the acquisition clock.
-            iced::time::every(self.demand().period()).map(|_| Message::Redraw),
             window::close_requests().map(Message::Close),
             window::close_events().map(Message::Closed),
             Subscription::run(tray::events),
@@ -291,6 +315,16 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // Both window trees borrow one presentation snapshot. A background
+        // publication between their view calls cannot split the pair.
+        if self.started && message == Message::Redraw {
+            self.session.publish();
+            self.presentation.expect(
+                self.session.snapshot().sample_number(),
+                self.main.id.is_some() && !self.main.parked,
+                self.quick.id.is_some() && !self.quick.parked,
+            );
+        }
         let task = self.handle(message);
         self.session.telemetry.update(self.demand());
         task
@@ -300,6 +334,9 @@ impl App {
         use Message::*;
         match message {
             Start => {
+                if self.started {
+                    return Task::none();
+                }
                 self.started = true;
                 tray::sync(&self.session.profiles);
                 let open = self.show(match self.launch {
@@ -312,7 +349,31 @@ impl App {
                     .start(self.demand())
                     .map(|worker| Task::perform(worker, |()| Message::Redraw))
                     .unwrap_or_else(Task::none);
-                return Task::batch([open, acquisition]);
+                // Wake on the native publication, not on a second, drifting timer.
+                // The watch channel coalesces worker progress when rendering is slow.
+                let repaint = self
+                    .session
+                    .telemetry
+                    .subscribe()
+                    .map(|feed| {
+                        let frames = iced::futures::stream::unfold(
+                            (feed, self.presentation.clone()),
+                            |(mut rx, presentation)| async move {
+                                let previous = presentation.wait().await;
+                                loop {
+                                    rx.changed().await.ok()?;
+                                    let next = rx.borrow_and_update().sample_number();
+                                    if next != previous {
+                                        presentation.reserve();
+                                        return Some(((), (rx, presentation)));
+                                    }
+                                }
+                            },
+                        );
+                        Task::run(frames, |()| Message::Redraw)
+                    })
+                    .unwrap_or_else(Task::none);
+                return Task::batch([open, acquisition, repaint]);
             }
             Redraw => {
                 if let Some((id, size, maximized, deadline)) = self.activation
@@ -332,7 +393,6 @@ impl App {
                 if let Some((from, _)) = self.session.gpu_preview {
                     if self
                         .session
-                        .telemetry
                         .snapshot()
                         .gpu_mode(std::time::Instant::now(), self.demand())
                         != Some(from)
@@ -343,6 +403,7 @@ impl App {
                                 .into();
                     }
                 }
+                return self.session.startup(self.demand());
             }
             Fold(surface, key) => {
                 let folds = if surface == Surface::Quick {
@@ -359,19 +420,99 @@ impl App {
                 self.session.notice.clear();
             }
             Recheck => self.session.telemetry.refresh_inventory(),
-            Edit(key, value) => self.session.edit(key, value),
+            Edit(key, value) => {
+                if key.starts_with("Keyboard · ") && self.session.simulated() {
+                    if !self.session.busy() && !value.chars().any(char::is_control) {
+                        self.session.edit(key.clone(), value.clone());
+                        return self.session.keyboard(key, value);
+                    }
+                } else {
+                    self.session.edit(key, value);
+                }
+            }
+            ApplyGroup(group) => return self.session.apply_group(group, false),
+            ApplyMode(group) => return self.session.apply_group(group, true),
+            Finish(id) => self.session.finish(id, self.demand()),
+            Retry(profile) => return self.session.retry(profile),
+            SetOs(mode) => {
+                return self
+                    .session
+                    .immediate(Request::PowerMode(mode.into()), "OS power mode");
+            }
+            Brightness(level) => {
+                return self.handle(Edit("Keyboard · Brightness".into(), level.into()));
+            }
+            Panel(enable) => {
+                return self
+                    .session
+                    .immediate(Request::Panel(enable), "Panel Overdrive");
+            }
+            ApplyGpu(from, to) => {
+                if self.session.simulated()
+                    && !self.session.busy()
+                    && self.session.gpu_preview == Some((from, to))
+                {
+                    self.session.gpu_preview = None;
+                    return self
+                        .session
+                        .immediate(Request::GpuMode { from, to }, "GPU Mode");
+                }
+            }
+            Restart => {
+                if self.session.pending_restart().is_some() {
+                    return self.session.immediate(Request::Restart, "Firmware restart");
+                }
+            }
+            SetAuto { startup, enabled } => self.session.set_auto(startup, enabled),
+            SimulateEvent(event) => {
+                if self.session.simulated() {
+                    if self.session.profiles.reapply {
+                        return self.session.activate(event);
+                    }
+                    self.session.notice = format!("{event} · Automatic reapply is off.");
+                }
+            }
+            Inject(fault) => {
+                if self.session.simulated() && !self.session.busy() {
+                    self.session.simulation.engine.inject(fault);
+                    self.session.notice = format!("Next simulated command · {fault:?}");
+                }
+            }
             SaveGroup(group) => self.session.save_group(group),
-            SaveOne(key, value) => self.session.save_one(key, value),
+            SaveOne(key, value) => {
+                if key.starts_with("Cooling · ") && !value.is_empty() && self.session.simulated() {
+                    if self.session.busy() {
+                        return Task::none();
+                    }
+                    self.session.save_one(key.clone(), value.clone());
+                    if self.session.error.is_none() {
+                        self.session.notice =
+                            format!("Curve saved to {}", self.session.profiles.current().name);
+                    }
+                    return self.session.fan(key, value);
+                }
+                self.session.save_one(key, value);
+            }
             SaveKeyboard(entries) => self.session.save_keyboard(entries),
             LoadGroup(group) => self.session.reset_group(group, true),
             ClearGroup(group) => self.session.reset_group(group, false),
             Manage(op) => {
+                if self.session.busy()
+                    && matches!(op, model::Manage::Delete | model::Manage::Rename)
+                {
+                    return Task::none();
+                }
                 if !matches!(op, model::Manage::Name(_)) {
                     self.main.folds.remove("Confirm delete");
                     self.quick.folds.remove("Confirm delete");
                 }
                 let save = !matches!(op, model::Manage::Inspect(_) | model::Manage::Name(_));
+                let deleting_active = op == model::Manage::Delete
+                    && self.session.profiles.active == self.session.profiles.selected;
                 self.session.manage(op);
+                if deleting_active {
+                    self.session.simulation.manual = None;
+                }
                 if save {
                     tray::sync(&self.session.profiles);
                 }
@@ -527,11 +668,26 @@ impl App {
                     return self.show(Surface::Main);
                 }
             }
+            UseLocal(name) => {
+                if !self.session.busy() {
+                    self.session.select_profile(&name);
+                    self.session.simulation.manual = None;
+                    tray::sync(&self.session.profiles);
+                }
+            }
             SelectProfile(name) => {
+                if self.session.busy() || !self.session.profiles.list.iter().any(|p| p.name == name)
+                {
+                    return Task::none();
+                }
                 self.main.folds.remove("Confirm delete");
                 self.quick.folds.remove("Confirm delete");
                 self.session.select_profile(&name);
                 tray::sync(&self.session.profiles);
+                if self.session.simulated() && self.session.profiles.current().name == name {
+                    self.session.notice.clear();
+                    return self.session.activate("Profile");
+                }
             }
             Quit => return iced::exit(),
         }
@@ -556,7 +712,7 @@ impl App {
         } else {
             (Surface::Main, self.main.page)
         };
-        ui::shell(
+        let page_view = ui::shell(
             surface,
             page,
             &self.session,
@@ -567,7 +723,12 @@ impl App {
                 &self.main
             },
             self.tray_online == Some(false),
-        )
+        );
+        if self.closing_quick == Some(id) {
+            return page_view;
+        }
+        self.presentation
+            .wrap(surface, self.session.snapshot().sample_number(), page_view)
     }
 }
 

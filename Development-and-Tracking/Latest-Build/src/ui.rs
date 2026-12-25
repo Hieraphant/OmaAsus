@@ -194,9 +194,9 @@ pub fn shell<'a>(
             .into()
     });
     let helper = quick.then(|| {
-        let store = session.telemetry.snapshot();
+        let store = session.snapshot();
         store
-            .reading("system.helper", std::time::Instant::now(), demand)
+            .reading("system.helper", session.frame_time(), demand)
             .map(|r| crate::readings::display("system.helper", &r).0)
             .unwrap_or_else(|| "Checking".to_string())
     });
@@ -216,7 +216,7 @@ pub fn shell<'a>(
     .spacing(if quick { 8 } else { 12 })
     .padding(if quick { 12 } else { 18 })
     .max_width(1440);
-    container(frame)
+    let screen: Element<_, _> = container(frame)
         .center_x(Fill)
         .height(Fill)
         .style(move |_| {
@@ -226,5 +226,30 @@ pub fn shell<'a>(
                 BACKGROUND
             })
         })
-        .into()
+        .into();
+    if session.qa_marker && session.telemetry.mode() == &crate::telemetry::Mode::Simulation {
+        let sample = session.snapshot();
+        if let Some(point) = sample.trace("cpu.tctl").and_then(|t| t.back()) {
+            use std::time::{SystemTime, UNIX_EPOCH};
+            let sampled = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .saturating_sub(point.at.elapsed())
+                .as_millis() as u64;
+            let stamp =
+                0xd5 | ((sample.sample_number() & 0xffff) << 8) | ((sampled & 0xffffff) << 24);
+            let marker = Row::with_children((0..48).map(|n| {
+                let ink = if stamp & (1 << n) != 0 {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                };
+                container(space().width(4).height(4))
+                    .style(move |_| container::background(ink))
+                    .into()
+            }));
+            return iced::widget::stack![screen, marker].into();
+        }
+    }
+    screen
 }

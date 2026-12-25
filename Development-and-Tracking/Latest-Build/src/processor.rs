@@ -393,16 +393,15 @@ fn controls(v: &View<'_>, core: &str, ids: &[u32], width: f32) -> Tile {
     let driver = [num("min_supported"), num("max_supported")];
     let bounds = range(driver[0], driver[1]);
     let live = [num("min"), num("max")];
-    let issue = issue
+    // Applying manual changes checks the live pair only. A saved override
+    // can conflict with the proposed profile update without blocking Apply.
+    let draft = [v.draft(FLOOR), v.draft(CEILING)];
+    let apply_issue = issue
         .map(String::from)
-        .or_else(|| {
-            frequency_error(
-                driver,
-                live,
-                [v.draft(FLOOR), v.draft(CEILING)],
-                [v.saved(FLOOR), v.saved(CEILING)],
-            )
-        })
+        .or_else(|| frequency_error(driver, live, draft, ["", ""]));
+    let save_issue = apply_issue
+        .clone()
+        .or_else(|| frequency_error(driver, live, draft, [v.saved(FLOOR), v.saved(CEILING)]))
         .or_else(|| v.session.profiles.current().cpu_conflict());
     // EPP details change independently in either window. Keep the two
     // frequency inputs at fixed sibling indices when those details change.
@@ -433,20 +432,31 @@ fn controls(v: &View<'_>, core: &str, ids: &[u32], width: f32) -> Tile {
     if !v.quick {
         body = body.push(cores(v, ids, width));
     }
-    if let Some(problem) = issue.as_ref() {
+    if let Some(problem) = save_issue.as_ref() {
         body = body.push(text(problem.clone()).size(12).color(AMBER));
     }
-    let changes = [GOV, EPP, BOOST, SMT, FLOOR, CEILING]
-        .iter()
-        .any(|key| !v.draft(key).is_empty());
+    let keys = [GOV, EPP, BOOST, SMT, FLOOR, CEILING];
+    for key in keys {
+        if let Some(reason) = v.session.issue_for(key) {
+            let label = key.trim_start_matches(CPU);
+            body = body.push(text(format!("{label} · {reason}")).size(12).color(AMBER));
+        }
+    }
+    let changes = keys.iter().any(|key| !v.draft(key).is_empty());
     body = body.push(
         row![
-            btn("Apply", false, None),
+            btn(
+                "Apply",
+                false,
+                (changes && apply_issue.is_none() && v.session.simulated() && !v.session.busy())
+                    .then_some(Message::ApplyGroup(CPU))
+            ),
             btn("Revert", false, changes.then_some(Message::ClearGroup(CPU))),
             btn(
                 "Save into active profile",
                 false,
-                (changes && issue.is_none()).then_some(Message::SaveGroup(CPU))
+                ((changes || v.session.just_applied_cpu()) && save_issue.is_none())
+                    .then_some(Message::SaveGroup(CPU))
             )
         ]
         .spacing(5)
@@ -500,6 +510,7 @@ impl Setting {
         let key = self.key();
         let draft = v.draft(&key);
         let error = native(draft, self.unit).err();
+        let outcome = v.session.issue_for(&key);
         let input = text_input("Unmanaged", draft)
             .size(12)
             .padding(6)
@@ -528,6 +539,9 @@ impl Setting {
         }
         if let Some(error) = error {
             block = block.push(text(error).color(AMBER).size(11));
+        }
+        if let Some(reason) = outcome {
+            block = block.push(text(reason).color(AMBER).size(11));
         }
         container(block)
             .width(Fill)
@@ -670,7 +684,7 @@ fn apu(v: &View<'_>, width: f32) -> Tile {
             note(if mode.is_empty() {
                 "Optional · No readback"
             } else {
-                "Draft only · Select again to clear"
+                "Requested · No readback · Select again to clear"
             })
         ]
         .align_y(Center)
@@ -678,7 +692,13 @@ fn apu(v: &View<'_>, width: f32) -> Tile {
         .wrap()
     ]
     .spacing(11);
-    card(block)
+    card(
+        block.extend(
+            v.session
+                .issue_for(MODE)
+                .map(|reason| caption(reason).color(AMBER).into()),
+        ),
+    )
 }
 
 fn power(v: &View<'_>, width: f32) -> Tile {
@@ -688,7 +708,12 @@ fn power(v: &View<'_>, width: f32) -> Tile {
             .iter()
             .all(|s| native(v.draft(&s.key()), s.unit).is_ok());
     let actions = row![
-        btn("Apply requested values", false, None),
+        btn(
+            "Apply requested values",
+            false,
+            (valid && v.session.simulated() && !v.session.busy())
+                .then_some(Message::ApplyGroup(POWER))
+        ),
         btn(
             "Save into profile",
             false,
