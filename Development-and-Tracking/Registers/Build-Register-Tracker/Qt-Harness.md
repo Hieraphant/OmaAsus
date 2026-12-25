@@ -340,3 +340,134 @@ Both guest boots checked the host release SHA-256 values before running.
   remain unverified. The minimal guest logged a missing applications menu
   and a thread-storage message at compositor shutdown.
 - No release promotion or changes to other branches.
+
+## QH-07 · Saved settings and checklist verification · 2026-12-25
+
+[Implementation 2e825ef76c6001fa02f58711b30599bbdc8234ba](https://github.com/Hieraphant/OmaAsus/commit/2e825ef76c6001fa02f58711b30599bbdc8234ba)
+on `Qt-Harness` follows `fc5a0b53c59a5f9ab5aa832d27124630f73731a8`.
+This register update adds inspection evidence only.
+
+**All 20 ranked QH-06 findings addressed** across four high, ten medium
+and six low priorities. [Finding dispositions](QH-07/Findings.md) include
+the separate X3 execution follow-up. The [coverage file](QH-07/Coverage.csv)
+matches all 100 IDs and expected texts against the embedded checklist data.
+Each row names the virtual observation, evidence and remaining scope.
+
+| Coverage classification | Rows | Interpretation |
+| --- | ---: | --- |
+| Virtual check | 27 | The requested local behavior was exercised or inspected in software. |
+| Target check pending | 35 | A real machine, sensor, firmware or physical desktop is needed for final confirmation. |
+| Execution pending | 38 | The requirement includes dispatch, automation, post-write validation or an actual result. Local portions were inspected with execution inactive. |
+
+### Implementation and decisions
+
+- P1 and G1 use separate maps for saved values, drafts and pending edits.
+  One changed field merges into the saved group. Blank, Unmanaged, Clear
+  draft and Revert leave saved siblings alone. Only explicit Clear removes a
+  saved setting. The five-value replay retained Slow 38.25 W, Power saving,
+  RX High and 105 W when Fast changed from 47 to 32 W.
+- C1 and C2 gate the curve editor in both QML and the profile store.
+  Auto keeps a dormant custom curve. Each profile and fan has a single
+  shared previous curve. Main Silent → Quick Performance → Main Undo
+  restored all eight Silent points. Changing fan or profile kept histories
+  separate. No firmware command was queued.
+- Valid GPU modes save independently. With a 120 W maximum, an invalid
+  121 W request remained visible. The saved mode changed to Low and the
+  saved cap remained 106 W. A separate fixture removed, reduced and
+  restored the upper bound while preserving 105 W. The two PCI requests
+  never share draft keys.
+- CPU changes compare against saved or fresh values. Boost and SMT wait
+  for their current state. Custom EPP 191 survives Performance and returns
+  with Powersave. The validator distinguishes precision, overflow, reserved
+  values, invalid EPP, reversed limits and missing cap bounds.
+- The independent Qt `profiles-v1.json` file remains under AppConfigLocation.
+  Simulation and fixture operation stay session-only. No conversion of
+  Ground-Master's TSV or any TOML file was attempted. Temporary-file tests
+  reopened saved settings and checked malformed, invalid and oversized
+  inputs, a blocked destination, known-good restoration and successful retry.
+- Main and Quick share the active profile, per-key Clear and Undo, saved
+  rows, local failure messages and raw Sources. Main can inspect a second
+  profile independently. Quick retains stable window dimensions between
+  tabs. Its placement preview in Main shows the effective inset and size.
+
+### Running release
+
+The first seven images are complete 1800 × 1080 guest frames. Each shows
+the same running Qt6 release on KWin Wayland with native Quick at
+(1224, 16), 560 × 1040. The desktop used a private D-Bus session, Xvfb
+as KWin's nested display and simulated telemetry. The observer checked
+the launcher owner and the guest PNG hashes. The additional individual
+views are direct offscreen grabs of the same executable.
+
+![QH-07 simulated Dashboard and Quick in KWin](QH-07/1-Dashboard.png)
+
+| Page | Observed behavior | Guest frames |
+| --- | --- | --- |
+| Dashboard | Three aligned pairs, three trends, fan peaks and auxiliary temperatures. Named keyboard levels and inactive manual OS actions in Quick. | [Both windows](QH-07/1-Dashboard.png) |
+| Processor | Main core matrix, native history, shorter Quick policy editor, retained focus and fifteen wrapping requests. STAPM time explains the possible 1 s reading during STT. | [Both windows](QH-07/2-Processor.png) |
+| Graphics | Stacked PCI-specific panels, Quick device switcher and RX request on the first default screen. Advanced fields and thresholds remain available. | [Both windows](QH-07/3-Graphics.png) |
+| Cooling | Auto hides the editor. Custom supports eight points, group dragging, presets and shared undo. | [Auto](QH-07/4-Cooling.png) · [Custom](QH-07/7-Cooling-Custom.png) |
+| ASUS | Adapter names, confirmed pair, transition preview, BIOS-only SAG and a combined lighting draft. Off, Breathing and Strobing retain the checklist terminology. | [Both windows](QH-07/5-ASUS.png) |
+| Settings | Profiles, storage status, manual setup, tray guidance, inventory and scaled placement. Quick starts with active, saved and default settings, sampling and position. | [Both windows](QH-07/6-Settings.png) |
+
+[Five retained values](QH-07/Saved-settings.png) ·
+[Mode-only save](QH-07/Mode-only.png) ·
+[360 px Quick](QH-07/Quick-360.png) ·
+[Manual setup](QH-07/Setup-guide.png) ·
+[PNG hashes](QH-07/SHA256SUMS)
+
+### Release and verification record
+
+- References used were [Hardware Paths](../../../Verified-Hardware-and-Checklist/Hardware-Paths/),
+  [Installed Software](../../../Install-Build-Directions/Installed-Software.md) and
+  [interactive checklist v3](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html)
+  with SHA-256 `714b654bab107c207ba67f4c9bce2ab4d769bd22e77ff6c50fb4ffc25d66647c`.
+- The shared Rust feed remains pinned to [H005 source a18b575a47cca95650680072ace50d35c5164a2b](https://github.com/Hieraphant/OmaAsus/commit/a18b575a47cca95650680072ace50d35c5164a2b).
+  No new reader, application dependency or lock enforcement. The existing
+  77 Cargo registry entries are unchanged.
+- A clean out-of-tree Release configuration built all targets. The last QML
+  sizing adjustment was rebuilt across all targets and retested. The staged
+  Debian 13 amd64 environment used GCC 14.2, Qt 6.8.2, CMake 3.31.6, Ninja
+  1.12.1, Rust/Cargo 1.101.0, LayerShellQt 6.3.4 and KF6GlobalAccel 6.13.
+  Cargo used cached sources offline. The interactive comparison used offline
+  Chromium. XTest was confined to the virtual guest capture.
+- Final release SHA-256 `670fa6a804c1b73a86d87f00c6691f18f7120e43fea54d4d27109f97d1b1b094`.
+  The guest also verified desktop-test SHA-256
+  `a3eddb50b237115676ea31f9c7a4038744a6630858dcc8ec32e8a24a4893d5d6`.
+- Host CTest passed profiles, recorder, Rust telemetry, windows and scaled
+  with zero failures. The host launcher preflight skipped on Unix socket
+  permission denial. Both launcher passes succeeded in the offline guest.
+  The standalone profile suite adds five regression cases. The slow-render
+  check initially failed during concurrent capture. It now starts on a
+  fresh publication after a rate change, with the original acceptance bounds.
+  Three focused reruns passed. The final run retained six points in 1,204 ms.
+- Both surfaces covered 411 distinct simulated field IDs. Isolated fixture
+  opens with Main alone and both windows were 2/2, 5/4 and 10/11 over the
+  test intervals at 1, 2 and 5 Hz. No second acquisition loop was observed.
+- Compared the embedded interactive examples, exercised controls and checked
+  top and end positions for all six pages at four sizes per surface. Main
+  used 640 × 420, 1024 × 768, 1180 × 800 and 1280 × 1024. Quick used
+  360 × 410, 480 × 700, 560 × 1040 and 640 × 760. The 560 px Dashboard
+  body is 875 px in a 950 px viewport, previously 2,241 px. Empty Quick
+  Settings at 360 px now uses 567 px, previously 4,067 px. Narrow and
+  detailed views scroll beneath stationary tabs. At 1920 × 1200, Screen
+  with 64 px requested gave a 48 px inset and 1,104 px effective height.
+- [Offline TCG procedure](../../../tests/tcg/README.md) ran without a
+  network device under guest UID 1000. All six Qt desktop test results
+  passed, including saved-state controls on both windows, frame swaps,
+  geometry and KGlobalAccel delivery. Actual 360 × 410 positions on
+  1280 × 800 were (12, 12), (460, 12) and (908, 12). Production Quick
+  was 560 × 768 at (704, 16). Private launcher calls, single ownership,
+  tray activation, simulated watcher loss and recovery, retained profile,
+  Quit and relaunch passed. Both guest boots returned success.
+
+### Outstanding requirements
+
+The writer, privileged helper and device execution paths remain inactive.
+Pending work includes verified conversions and bounds at dispatch,
+post-write readback, mixed outcomes, scoped Retry, firmware and restart
+handling, OS actions and automatic reapplication. Physical readings,
+real Plasma panel behavior, key events and monitor configurations remain
+unverified. The minimal guest logged a missing applications menu and a
+thread-storage message during shutdown. No live mode, hardware writes,
+privileged hardware operations, release promotion or other branch changes.
