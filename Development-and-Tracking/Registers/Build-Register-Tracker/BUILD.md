@@ -1,6 +1,6 @@
 # FA617NT build register
 
-[H004](#h004--dashboard-and-quick--2026-12-25) is the current read-only baseline. Earlier objectives record their original requirements and test results.
+[H005](#h005--device-pages-and-settings--2026-12-25) is the current hardware read-only baseline. Earlier objectives record their original requirements and test results.
 
 ## H001 · Application harness · 2026-12-18
 
@@ -292,3 +292,95 @@ sample at 5 Hz. These are offscreen views.
 Only source and documentation with verification images were published to
 Ground-Master. No device settings, privileged host operations, release
 artifacts or promotions were part of H004.
+
+## H005 · Device pages and Settings · 2026-12-25
+
+**Complete for readback, local editing and desktop verification.** All six pages now run
+in both Main and Quick. Hardware writes remain disabled. Tested Ground-Master source
+[a18b575a47cca95650680072ace50d35c5164a2b](https://github.com/Hieraphant/OmaAsus/commit/a18b575a47cca95650680072ace50d35c5164a2b).
+The [reusable telemetry crate](../../Latest-Build/telemetry) is at that commit,
+with Git tree `fbc61664f90a114f8aedcc58bdb8936c49160725`.
+
+References at the [H004 baseline](https://github.com/Hieraphant/OmaAsus/tree/e1ae24a8103a9d86ef13cb9289972ba15e4cf707)
+were [Checklist v3](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html)
+(blob `e2296160f03c7350550e8b2e6d6b6883ca0d60bd`),
+[AMD, ASUS and GPU reads](../../../Verified-Hardware-and-Checklist/Hardware-Paths)
+and [Installed software](../../../Install-Build-Directions/Installed-Software.md).
+No baseline documents were modified.
+
+### Coverage in both windows
+
+| Checklist section | Implemented in H005 |
+| --- | --- |
+| [Processor](../../Latest-Build/src/processor.rs) · win02 and cpu-boost | CPU identity, load, fastest clock, native Tctl history, preferred cores, per-thread MHz and load. Governor, EPP including custom values, boost, SMT and frequency drafts use current device limits. Revert and Save stay within CPU settings. |
+| Power and thermals · win03 | Integrated into Processor. Five APU summary readings, report age, 15 numeric fields, 11 limit and measurement pairs, STT minimum and both time constants. PROCHOT and either optional behavior command have no confirmed readback. Validation, Save, Load and Clear preserve unrelated drafts. |
+| [Graphics](../../Latest-Build/src/graphics.rs) · win04 | Separate 680M and RX 7700S panels, PCI-specific requests, measured clocks, six driver clock tables per GPU, voltage, memory, PCIe, thresholds and SmartShift where available. Quick selects an adapter and expands details. Whole-watt RX requests require both fresh cap bounds. A missing or invalid range leaves mode editing independent. Discard reloads saved requests. Refresh keeps edits. |
+| [Cooling](../../Latest-Build/src/cooling.rs) · win05 | Separate fan RPM, peaks, ASUS table and firmware mode, Auto and Custom profiles, presets, Undo and [eight-point editor](../../Latest-Build/src/cooling/editor.rs). Group movement maintains at least 1°C spacing and nondecreasing duty over 0–100%. A drag publishes a single local save on release. PWM preview uses rounded 0–255 values. |
+| [ASUS](../../Latest-Build/src/asus.rs) · win09 and win06 | Fresh firmware pair selects Integrated, Hybrid or Ultimate. Missing and invalid pairs show Unknown. Preview and Cancel show safe intermediate steps, restart requirements and possible RX interruption. The BIOS SAG flag is independent. Panel Overdrive reflects readback. Keyboard brightness, effect and speed have local drafts, request preview and profile save. |
+| [Settings](../../Latest-Build/src/settings.rs) · win10 and quick-shortcut | Manual helper guide, non-activating Re-check, tray behavior, hardware inventory and shared 1–5 Hz sampling. Quick placement, width, height, margins and background opacity. Record, review, accept, cancel or clear a focused shortcut. Both automatic apply options are inactive and off. |
+| [Local profiles](../../Latest-Build/src/model.rs) · win07, saved-clear-one, saved-clear-profile | Inspect, create, rename, duplicate, select locally, set default and delete custom profiles. View individual overrides. Clear one or all with Undo. Drafts are scoped to the profile and preserved when clearing saved values. Main, Quick, both Dashboards and the tray share local selection. OS power mode stays separate and untracked. |
+| Shared and win11 | One shared feed, independent tabs and detail expansion, common Sources inspector and helper status. Quick can transfer the selected page to Main. Coalesced Re-check requests use the existing inventory and service lanes. No per-window sampler or history writer. |
+
+[Preferences](../../Latest-Build/src/model/config.rs) use a separate versioned
+`omaasus/fa617nt-v1.tsv` under the user's configuration directory. Only live
+mode loads and persists settings. The app replaces a valid file atomically and
+reports invalid input without overwriting it. Drafts and Undo remain in memory.
+Simulation and fixture runs keep all edits in the process. The tray uses Tokio's
+watch channel for profile updates. Tokio was already in the workspace. The
+lockfile and all 302 registry packages are unchanged.
+
+### Verification
+
+| Environment | Result |
+| --- | --- |
+| Building-grounds | All 35 source and workspace files matched Ground-Master byte for byte. Rust 1.92.0, formatting check, offline release build and release test compilation passed. |
+| Testing-Ground | 38 telemetry and 34 application tests passed. No failures or ignored tests. CLI help passed. Tests cover cross-profile draft isolation, local file round-trips and damaged input, GPU transitions, cap bounds, custom curves, keyboard previews and refresh coalescing. |
+| Standalone reader | A separate Rust consumer compiled without Iced, a tray or a display stack. All 16 fixture scenarios passed at 1, 2 or 5 Hz. The full fixture projected 213 distinct fields across the 12 views. |
+| Shared acquisition | In the two-window Hybrid run, 28 native samples produced 28 history entries and four RyzenAdj reports. Each fan, RX average, current cap, default, minimum and maximum was opened once per native sample. Six monitored fixture cases produced 38 native samples and nine APU reports. No fixture changes or device writes. Suspended RX skipped its hwmon reads. Missing cap maximum stayed unavailable. |
+| Iced rendering | 160 captures in the primary run across simulation and six fixtures, including missing inputs, suspended RX and all valid plus invalid firmware pairs. 84 tab hit tests across seven viewport sizes, with scrolling at both minimum sizes. Checked independent edits, saving a cap alone, preserving it on a mode-only save, profile Clear and Undo, polling refresh, GPU preview cancellation, keyboard edits, shortcut capture and inventory details. |
+| Fan interaction | A simulated pointer drag pushed the first point through all neighbors. The final temperatures were 93–100°C, all eight duties were 100%, and the widget emitted one save on release. Unit tests also cover cancelled drags, point selection, zero duty and PWM conversion. |
+| Desktop | Separate offline QEMU TCG boots of KWin Wayland and X11 used the same release executable. Each retained its original application PID and session bus owner through 1 → 2 → 1 → 0 → 1 → 1 windows. CLI toggle, tray close and restore, second launch and Quit passed. KWin additionally verified creation of a new local profile in Settings, live menu update and selection through the tray's radio group. |
+
+Release executable SHA-256
+`1c77205da233a80ec4877273c7191382272171e8299cce46a60a36ab2a84aa57`.
+The [offline desktop recipe](H005/Offline-Desktop.md) includes the pinned guest
+inputs and capture checks. No executable or guest image is included here.
+
+### Running windows and full-page views
+
+The Main and Quick window links show the unmodified KWin desktop running the release
+binary with simulated telemetry. The last two show the same Iced views rendered
+offscreen with additional vertical space. Tall views expose scrolling content and
+can exceed the native window limits. Values are synthetic and vary between frames.
+
+| Page | Main window | Quick window | Full Main layout | Full Quick layout |
+| --- | --- | --- | --- | --- |
+| Processor | [Main](H005/Processor.png) | [Quick](H005/Quick-Processor.png) | [Full](H005/Processor-full.png) | [Full Quick](H005/Quick-Processor-full.png) |
+| Graphics | [Main](H005/Graphics.png) | [Quick](H005/Quick-Graphics.png) | [Full](H005/Graphics-full.png) | [Full Quick](H005/Quick-Graphics-full.png) |
+| Cooling | [Main](H005/Cooling.png) | [Quick](H005/Quick-Cooling.png) | [Full](H005/Cooling-full.png) | [Full Quick](H005/Quick-Cooling-full.png) |
+| ASUS | [Main](H005/ASUS.png) | [Quick](H005/Quick-ASUS.png) | [Full](H005/ASUS-full.png) | [Full Quick](H005/Quick-ASUS-full.png) |
+| Settings | [Main](H005/Settings.png) | [Quick](H005/Quick-Settings.png) | [Full](H005/Settings-full.png) | [Full Quick](H005/Quick-Settings-full.png) |
+
+Additional views show [RX power and clocks](H005/Quick-RX.png),
+[the curve after group dragging](H005/Quick-Drag.png) and
+[a GPU transition preview](H005/ASUS-preview.png).
+
+![Cooling running on KWin Wayland](H005/Cooling.png)
+
+![Quick Graphics running on KWin Wayland](H005/Quick-Graphics.png)
+
+### Outstanding requirements
+
+- Hardware execution remains out of scope. Apply, activation, retry, startup and
+  resume or charger reapplication, direct OS power and brightness actions, and
+  Panel Overdrive writes remain inactive. No permission or service changes.
+- A later writer must validate fresh limits and the starting firmware pair,
+  sequence requests, retain restart state and classify actual readback results.
+  Firmware fan updates, keyboard changes and CPU, RyzenAdj and GPU execution
+  still require separate authorization and testing.
+- The shortcut works while the app has focus. Desktop-wide registration belongs
+  to the desktop. Compositors may ignore placement requests. Opacity applies
+  to the Quick backdrop. The guest uses a test tray watcher and software rendering.
+  Physical FA617NT readback, real Plasma integration and hardware changes were
+  not tested. No branch other than Ground-Master was pushed and no release
+  was promoted.
