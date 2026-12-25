@@ -242,6 +242,24 @@ private slots:
         }
     }
 
+    void temperatureHistoryRange()
+    {
+        // Keep the synthetic timer from replacing the supplied history.
+        Session replay;
+        QVERIFY(replay.load());
+        const auto start = replay.sample().value("ms").toLongLong() + 120000;
+        replay.publish(start, {{"cpu", 95.5}, {"igpu", 24.5}});
+        replay.publish(start + 1, {{"cpu", 52}, {"dgpu", 104.5}});
+        replay.publish(start + 2, {{"cpu", 55}, {"igpu", 41}, {"dgpu", 50}});
+        for (auto *window : {replay.mainWindow(), replay.quickWindow()}) {
+            auto *chart = item(window, "thermalHistory");
+            QVERIFY(chart);
+            QVERIFY(chart->property("axisLow").isValid());
+            QVERIFY(chart->property("axisLow").toDouble() <= 24.5);
+            QVERIFY(chart->property("axisHigh").toDouble() >= 104.5);
+        }
+    }
+
     void scaleAndOpacity()
     {
         session.setPanelWidth(360);

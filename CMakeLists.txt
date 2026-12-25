@@ -11,7 +11,7 @@ option(ENABLE_PLASMA "Use installed LayerShellQt and KF6GlobalAccel" ON)
 # The Rust archive lives in the build tree. No crates.io access or Qt binding
 # generator is required. Keep test and release builds in separate directories.
 set(CARGO_ARGS --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/core/Cargo.toml"
-    --locked --offline --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
+    --offline --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
 set(RUST_MODE debug)
 if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
     set(RUST_MODE release)

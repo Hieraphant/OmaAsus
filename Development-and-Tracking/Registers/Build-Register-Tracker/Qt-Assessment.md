@@ -62,7 +62,7 @@ From the checkout, [verify.py](../../../tests/verify.py) builds and runs the sui
 python3 tests/verify.py
 ```
 
-For emulation with an [existing test build](../../../Install-Build-Directions/Cuurent/BUILD.md), [virtual.py](../../../tests/virtual.py) probes sockets before starting `dbus-run-session` and `kwin_wayland --virtual` on `wayland-omaasus-test`. It checks bus ownership, socket and output, then stops the process group.
+For emulation with an [existing test build](../../../Install-Build-Directions/Current/BUILD.md), [virtual.py](../../../tests/virtual.py) probes sockets before starting `dbus-run-session` and `kwin_wayland --virtual` on `wayland-omaasus-test`. It checks bus ownership, socket and output, then stops the process group.
 
 ```bash
 python3 tests/virtual.py build --slow

@@ -37,3 +37,26 @@ Two defects were caught during development. The profile column could compress th
 - The QML files and SVGs are compiled into resources. The system supplies the image, QML and platform plugins. This is a dynamic Linux build using glibc.
 - LayerShellQt is limited to Quick on KWin Wayland. KF6GlobalAccel handles optional shortcut assignment. Neither is required for the plain Qt build. Qt Test is a test-only dependency.
 - No hardware clients, compatibility daemons, privileged helper, Rust binding crates or Kirigami were added.
+
+## QH-02 · Investigation corrections · 2026-12-25
+
+Refreshed all seven GitHub branch references. Each carried checklist blob
+`e2296160f03c7350550e8b2e6d6b6883ca0d60bd`. Started from
+[Qt-Harness bf6dbc7](https://github.com/Hieraphant/OmaAsus/commit/bf6dbc7ed300ef2dc16e4c97cb99a8204d87e756).
+The prior investigation patch applied to a clean export of this revision.
+
+- The temperature plot includes the full visible history in both windows.
+  The native regression kept 24.5, 95.5 and 104.5 °C in range after a cooler
+  sample. The default 30–80 °C axis remains the minimum span.
+- Repaired the seven outdated guide paths, including archive generation
+  and the disposable installation test. The documented full build requires
+  both KDE adapters. The package checks use the [installed software
+  baseline](../../../Install-Build-Directions/Installed-Software.md) and
+  keep rustup. Removed Cargo lock enforcement from build and tests.
+- Compiled the release in a Debian 13 x86-64 workspace with GCC 14.2,
+  CMake 3.31.6, Ninja, Qt 6.8.2, LayerShellQt 6.3.4, KF6GlobalAccel 6.13
+  and Rust/Cargo 1.85.1. The original simulation, recorder, window and
+  125% scale suites passed. The private launcher test skipped because
+  the Unix socket preflight returned EPERM. The archive test rejected
+  corruption and passed install, menu validation, update and removal
+  with the compiled executable. No physical hardware or release promotion.

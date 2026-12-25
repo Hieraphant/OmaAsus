@@ -2,17 +2,9 @@
 
 Run one command at a time in Konsole on Kubuntu 26.04 x86-64. Check the result before continuing. Only package installation needs `sudo`. The Qt harness uses simulated hardware readings and controls.
 
-## 1. Install the build, Plasma and test packages once
+## 1. Check the build environment
 
-```bash
-sudo apt update
-```
-
-```bash
-sudo apt install git build-essential cmake ninja-build qt6-declarative-dev qt6-svg-plugins liblayershellqtinterface-dev layer-shell-qt libkf6globalaccel-dev dbus-daemon libglib2.0-bin desktop-file-utils libkf6service-bin
-```
-
-Check your existing Rust toolchain.
+The [documented Kubuntu setup](../Installed-Software.md) includes Git, the C++ toolchain, CMake, Ninja and stable Rust through rustup. Keep that Rust installation. Verify the active tools before building.
 
 ```bash
 cargo --version
@@ -22,10 +14,16 @@ cargo --version
 rustc --version
 ```
 
-Skip the next command when both versions are available.
+Check what APT would add for the full Plasma build. This simulates the transaction without installing packages.
 
 ```bash
-sudo apt install cargo rustc
+apt-get -s install qt6-declarative-dev liblayershellqtinterface-dev libkf6globalaccel-dev
+```
+
+If needed, install those development packages.
+
+```bash
+sudo apt install qt6-declarative-dev liblayershellqtinterface-dev libkf6globalaccel-dev
 ```
 
 ## 2. Clone the Qt branch once
@@ -36,13 +34,19 @@ Already have `$HOME/OmaAsus-Qt`? Follow [Update](INSTALL.md#update).
 git clone --single-branch --branch Qt-Harness https://github.com/Hieraphant/OmaAsus.git "$HOME/OmaAsus-Qt"
 ```
 
+Check [the package groups](../../tests/packages.py) against the local package database. Skip the Rust APT row when rustup supplies the tools. The virtual KWin and menu checks have separate prerequisites.
+
+```bash
+python3 "$HOME/OmaAsus-Qt/tests/packages.py"
+```
+
 ## 3. Configure a release build with Plasma support
 
 ```bash
-cmake -S "$HOME/OmaAsus-Qt" -B "$HOME/OmaAsus-Qt/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DBUILD_TESTING=ON
+cmake -S "$HOME/OmaAsus-Qt" -B "$HOME/OmaAsus-Qt/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_PLASMA=ON -DCMAKE_REQUIRE_FIND_PACKAGE_LayerShellQt=ON -DCMAKE_REQUIRE_FIND_PACKAGE_KF6GlobalAccel=ON -DBUILD_TESTING=ON
 ```
 
-Look for `Quick placement via LayerShellQt` and `Keyboard shortcut via KGlobalAccel`. Missing messages indicate that the corresponding Plasma integration needs checking.
+This configuration requires both KDE adapters. Look for `Quick placement via LayerShellQt` and `Keyboard shortcut via KGlobalAccel`. Missing messages indicate that the corresponding Plasma integration needs checking.
 
 ## 4. Compile and test
 
@@ -54,7 +58,7 @@ cmake --build "$HOME/OmaAsus-Qt/build" --parallel 4
 ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
 ```
 
-Check the results for `simulation`, `windows` and `launcher`. The launcher test uses a private D-Bus session. A skipped test still needs verification. A failure at `windowIcon().pixmap` can indicate missing `qt6-svg-plugins`.
+Check `simulation`, `recorder`, `windows`, `scaled` and `launcher`. The launcher test uses a private D-Bus session. A skipped test still needs verification. A failure at `windowIcon().pixmap` can indicate missing `qt6-svg-plugins`.
 
 ### Run without installing
 
@@ -89,11 +93,11 @@ tar -czf omaasus-qt-x86_64-linux.tar.gz -C "$HOME/OmaAsus-Qt/build" omaasus-qt -
 ```
 
 ```bash
-install -m 0644 "$HOME/OmaAsus-Qt/Install-Build-Directions/Cuurent/BUILD.md" .
+install -m 0644 "$HOME/OmaAsus-Qt/Install-Build-Directions/Current/BUILD.md" .
 ```
 
 ```bash
-install -m 0644 "$HOME/OmaAsus-Qt/Install-Build-Directions/Cuurent/INSTALL.md" .
+install -m 0644 "$HOME/OmaAsus-Qt/Install-Build-Directions/Current/INSTALL.md" .
 ```
 
 ```bash

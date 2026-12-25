@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 from virtual import environment
 
 SOURCE = Path(__file__).resolve().parents[1]
-GUIDES = Path("Install-Build-Directions/Cuurent")
+GUIDES = Path("Install-Build-Directions/Current")
 ARCHIVE = "omaasus-qt-x86_64-linux.tar.gz"
 APP = "omaasus-qt"
 ICON = "omaasus.svg"
