@@ -1,6 +1,6 @@
 # FA617NT build register
 
-[H005](#h005--device-pages-and-settings--2026-12-25) is the current hardware read-only baseline. Earlier objectives record their original requirements and test results.
+[H007](#h007--inspection-corrections-and-virtual-verification--2026-12-25) is the current hardware read-only baseline. Earlier objectives record their original requirements and test results.
 
 ## H001 · Application harness · 2026-12-18
 
@@ -384,3 +384,35 @@ Additional views show [RX power and clocks](H005/Quick-RX.png),
   Physical FA617NT readback, real Plasma integration and hardware changes were
   not tested. No branch other than Ground-Master was pushed and no release
   was promoted.
+
+## H007 · Inspection corrections and virtual verification · 2026-12-25
+
+**Complete for the read-only objective.** Corrected all 19 findings from H006, including six high, eight medium and five low priority issues. H006 was inspection only. Its findings are preserved by ID in the [disposition table](H007/Findings.md). The two separately approved choices remain in effect. A GPU performance mode can be saved independently of an invalid cap. Local profiles continue to use `fa617nt-v1.tsv`.
+
+[Source commit](https://github.com/Hieraphant/OmaAsus/commit/11f00e112f3ea421afbaf8998b04170e0ebf564f) · `11f00e112f3ea421afbaf8998b04170e0ebf564f`
+[Reusable telemetry](https://github.com/Hieraphant/OmaAsus/tree/11f00e112f3ea421afbaf8998b04170e0ebf564f/Development-and-Tracking/Latest-Build/telemetry) · [Application](https://github.com/Hieraphant/OmaAsus/tree/11f00e112f3ea421afbaf8998b04170e0ebf564f/Development-and-Tracking/Latest-Build/src) · [Renderer patch and provenance](https://github.com/Hieraphant/OmaAsus/tree/11f00e112f3ea421afbaf8998b04170e0ebf564f/Development-and-Tracking/Latest-Build/vendor)
+
+### Implementation coverage
+
+- **Dashboard and shared readings** distinguish unavailable, stale, sleeping, stopped and recovered inputs. The header and common preference warning remain visible in Quick and Sources. One acquisition worker supplies both windows.
+- **Processor** keeps focus on the same power input during reflow. First drags and typed MHz work. Validation checks live and saved limits and rejects incompatible EPP requests without dropping existing fields.
+- **Graphics and Cooling** validate PPT identity and directly read both RX cap endpoints. Runtime and detail ages are distinct. Mode, preview and saved fan state share one curve parser. Both fan peaks appear in Quick.
+- **ASUS** separates temporary firmware animation requests from persistent local overrides. Saving brightness preserves the selected effect and speed. An unknown maximum blocks brightness edits. GPU Mode, read-only SAG and firmware transition previews remain independent.
+- **Settings and Quick** include scoped Clear and Undo actions, collision-safe generated names, isolated shortcut capture and compact layouts. The Wayland renderer no longer waits on a covered window. Trayless Quick and manually minimized Main were restored in KWin.
+
+### Results
+
+| Review | Result |
+| --- | --- |
+| [All 100 checklist rows](H007/Checklist.md) | 73 covered, 27 partial with execution or device verification outstanding |
+| [Build and verification](H007/Verification.md) | Matching release binaries across two targets. 40 telemetry and 50 application tests passed. Isolated configuration recovery passed. |
+| [Regression kit](H007/Regression-kit.md) | 84 tab checks, 131 control clicks, 243 offscreen renders, simulation and eight injected scenarios. 4,658 observed opens across 1,498 unchanged fixture files. |
+| [Running windows and edge cases](H007/Screenshots.md) | All 12 views on QEMU TCG and KWin Wayland. Window stacking, expansion, tray, single-instance routing, profile menu, restoration and Quit passed. |
+
+![Processor on the virtual desktop](H007/Processor.png)
+
+![Quick Settings on the virtual desktop](H007/Quick-Settings.png)
+
+### Outstanding requirements
+
+Live hardware Apply, verification and selective Retry, startup and reapply actions, restart continuation, permission handling and physical FA617NT testing remain deferred. This run used the test tray watcher and a private Wayland session. Full Plasma behavior remains unverified. If activation is ignored, the one-time native window replacement can reset scroll position or focus. No hardware writes, privilege changes or release promotion occurred.
