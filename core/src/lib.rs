@@ -148,6 +148,7 @@ extern "C" fn feed_refresh(state: &FeedHandle, page: i32) {
     match Page::ALL.get(page as usize) {
         Some(Page::Asus) => state.feed.refresh_platform(),
         Some(Page::Graphics) => state.feed.refresh_graphics(),
+        Some(Page::Settings) => state.feed.refresh_inventory(),
         _ => {}
     }
 }
@@ -253,6 +254,35 @@ extern "C" fn feed_visit(
     true
 }
 
+#[repr(C)]
+struct ModeStep {
+    target: i32,
+    restart: bool,
+}
+
+// Preview the framework's transition policy only. No execution or readback.
+#[unsafe(no_mangle)]
+extern "C" fn gpu_preview_step(current: i32, target: i32) -> ModeStep {
+    use fa617nt_telemetry::GpuMode;
+    let mode = |n: i32| GpuMode::ALL.get(n as usize).copied();
+    match mode(current)
+        .zip(mode(target))
+        .and_then(|(a, b)| a.next_step(b))
+    {
+        Some(step) => ModeStep {
+            target: GpuMode::ALL
+                .iter()
+                .position(|m| *m == step.target)
+                .map_or(-1, |n| n as i32),
+            restart: step.restart_required,
+        },
+        None => ModeStep {
+            target: -1,
+            restart: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,6 +304,20 @@ mod tests {
                 hz: 2
             }
         );
+    }
+    #[test]
+    fn firmware_preview_uses_hybrid_and_restart_boundaries() {
+        for (source, target, first, restart) in [
+            (0, 2, 1, false),
+            (2, 0, 1, true),
+            (1, 2, 2, true),
+            (1, 0, 0, false),
+            (0, 0, -1, false),
+            (-1, 1, -1, false),
+        ] {
+            let step = gpu_preview_step(source, target);
+            assert_eq!((step.target, step.restart), (first, restart));
+        }
     }
     #[test]
     fn invalid_fixture_never_falls_back() {

@@ -1,5 +1,6 @@
 """Build a temporary Debian 13 amd64 initramfs and boot the Qt desktop tests on TCG."""
 import argparse
+import base64
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -65,7 +66,7 @@ class Image:
         if missing:
             raise RuntimeError("Missing libraries " + ", ".join(sorted(missing)))
 
-    def build(self, build):
+    def build(self, build, screen):
         for directory in ("dev", "proc", "sys", "tmp", "run", "etc/fonts", "var/tmp", "usr/lib64",
                           "usr/share/icons/default"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
@@ -117,6 +118,13 @@ class Image:
         for pattern in ("iconengines/libqsvgicon.so", "org.kde.kdecoration3/org.kde.breeze.so",
                         "kf6/packagestructure/kwin*.so", "org.kde.kglobalacceld.platforms/*wayland*.so"):
             self.files(f"{PLUGINS}/{pattern}", required=False)
+        if screen:
+            self.copy("test/screen.py", HERE / "screen.py", False)
+            self.copy("usr/bin/Xvfb")
+            self.copy("usr/bin/xkbcomp")
+            self.files(f"{PLUGINS}/platforms/libqxcb.so")
+            self.files("usr/share/X11/rgb.txt")
+            self.files("usr/share/X11/XErrorDB")
         self.libraries()
 
     def archive(self, dest):
@@ -144,7 +152,7 @@ def check_frames(frames):
 
 def run(args, work):
     image = Image(work / "root", [p.resolve() for p in args.stage])
-    image.build(args.build.resolve())
+    image.build(args.build.resolve(), args.screen)
     archive = work / "guest.cpio"
     image.archive(archive)
     if args.prepare_only:
@@ -160,7 +168,14 @@ def run(args, work):
                   stdout=sp.PIPE, stderr=sp.STDOUT) as qemu:
         code = None
         frames = {}
+        png = bytearray()
+        expected = None
         for line in qemu.stdout:
+            if args.screen and line.startswith(b"QHPNG "):
+                png.extend(base64.b64decode(line[6:].strip(), validate=True))
+                continue
+            if line.startswith(b"QHFRAME "):
+                expected = line.split()[1].decode()
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
             match = re.fullmatch(rb"OMAASUS_GUEST_EXIT=(\d+)", line.strip())
@@ -175,6 +190,16 @@ def run(args, work):
                     seen.add(tuple(map(int, frame.groups()[1:5])))
         if qemu.wait() or code is None:
             return 1
+        if code == 0 and args.screen:
+            if expected != sha256(png).hexdigest() or not any(
+                "main" in seen and (1224, 16, 560, 1040) in seen
+                for (binary, pid), seen in frames.items() if binary == "omaasus-qt"
+            ):
+                print("Missing or corrupt frame, or both windows were not observed")
+                return 1
+            with args.screen.open("xb") as out:
+                out.write(png)
+            return 0
         if code == 0 and not check_frames(frames):
             return 1
         return code
@@ -187,6 +212,7 @@ if __name__ == "__main__":
     parser.add_argument("--stage", action="append", type=Path, default=[],
                         help="additional extracted Debian package tree, searched before /")
     parser.add_argument("--prepare-only", action="store_true", help="check guest assembly without booting")
+    parser.add_argument("--screen", type=Path, help="capture the release in a separate nested KWin boot")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("Run as a regular user")

@@ -3,13 +3,15 @@ import QtQuick
 import QtQuick.Layouts
 import "."
 import "Readings.js" as Readings
+import "Requests.js" as Req
 
 ColumnLayout {
     id: root
     required property var session
     required property bool compact
     readonly property var reading: session.readings
-    readonly property bool narrow: width < 645
+    readonly property bool narrow: width < 725
+    readonly property var lightMax: Req.fresh(reading["keyboard.max_brightness"])
     spacing: narrow ? 12 : 18
     RowLayout {
         Layout.fillWidth: true
@@ -33,6 +35,50 @@ ColumnLayout {
         columnSpacing: 16
         rowSpacing: 12
         Layout.fillWidth: true
+        Card {
+            Layout.fillHeight: true
+            Layout.preferredWidth: 390
+            Layout.minimumWidth: root.narrow ? 0 : 306
+            title: "App profile"
+            Choice {
+                objectName: "profile"
+                Layout.fillWidth: true
+                labels: root.session.profiles.slice(0, 3)
+                selection: root.session.profile
+                onChosen: index => root.session.profile = index
+            }
+            Pick {
+                visible: root.session.profiles.length > 3
+                caption: "Active profile"
+                model: root.session.profiles
+                currentIndex: root.session.profile
+                onActivated: i => root.session.profile = i
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Note { text: "Last apply  ·  None" }
+                JadeButton { text: "Retry"; objectName: "retry"; enabled: false; implicitHeight: 27 }
+            }
+            Rectangle { color: Jade.line; Layout.fillWidth: true; implicitHeight: 1 }
+            Note { text: "OS power mode  ·  Manual actions inactive" }
+            Choice {
+                objectName: "os-mode"
+                Layout.fillWidth: true
+                labels: ["Power saver", "Balanced", "Performance"]
+                selection: -1
+                enabled: false
+            }
+            RangeRow {
+                objectName: "brightness"
+                Layout.fillWidth: true
+                label: "Brightness draft"
+                low: 0; high: root.lightMax ?? 3
+                valueLabel: current < 0 || root.lightMax === undefined ? "Unknown" : current + " / " + high
+                current: root.session.brightness
+                enabled: root.lightMax !== undefined
+                onAdjusted: value => root.session.brightness = value
+            }
+        }
         History {
             objectName: "thermalHistory"
             session: root.session
@@ -40,53 +86,10 @@ ColumnLayout {
             Layout.fillHeight: true
             Layout.preferredWidth: 540
         }
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredWidth: 376
-            Layout.minimumWidth: root.narrow ? 0 : 312
-            implicitHeight: controls.implicitHeight + 36
-            color: Jade.panel
-            border.color: Jade.line
-            radius: 10
-            ColumnLayout {
-                id: controls
-                anchors.fill: parent
-                anchors.margins: 17
-                spacing: 12
-                Text {
-                    text: "App profile"
-                    color: Jade.text
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                }
-                Choice {
-                    objectName: "profile"
-                    Layout.fillWidth: true
-                    labels: root.session.profiles
-                    selection: root.session.profile
-                    onChosen: index => root.session.profile = index
-                }
-                Text {
-                    text: "Session only · No settings applied"
-                    color: Jade.muted
-                    font.pixelSize: 12
-                }
-                Rectangle { color: Jade.line; Layout.fillWidth: true; height: 1 }
-                RangeRow {
-                    objectName: "brightness"
-                    Layout.fillWidth: true
-                    label: "Brightness draft"
-                    low: 0; high: 3; unit: " / 3"
-                    current: root.session.brightness
-                    onAdjusted: value => root.session.brightness = value
-                }
-            }
-        }
     }
     GridLayout {
-        columns: root.narrow ? 1 : 2
-        columnSpacing: 16
+        columns: width < 482 ? 1 : 2
+        columnSpacing: 14
         rowSpacing: 12
         Layout.fillWidth: true
         Repeater {
@@ -111,9 +114,11 @@ ColumnLayout {
                     y: 16
                     spacing: 9
                     RowLayout {
+                        Layout.fillWidth: true
                         Text {
                             text: metric.modelData.title
-                            font.pixelSize: 16
+                            font.pixelSize: metric.width < 320 ? 14 : 16
+                            elide: Text.ElideRight
                             font.weight: Font.DemiBold
                             Layout.fillWidth: true
                             color: Jade.text
@@ -126,9 +131,9 @@ ColumnLayout {
                             font.weight: Font.DemiBold
                         }
                     }
-                    Meter {
-                        Layout.fillWidth: true
-                        field: root.reading[metric.modelData.load]
+                    Trend {
+                        objectName: "load-" + metric.modelData.load
+                        samples: root.session.traces[metric.modelData.load] ?? []
                         tint: metric.modelData.tint
                     }
                     Text {
@@ -221,6 +226,10 @@ ColumnLayout {
                     color: Jade.muted
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
+                }
+                Note {
+                    text: Readings.reportAge(root.session.report)
+                    color: root.session.report.apuStale ? Jade.amber : Jade.muted
                 }
             }
         }

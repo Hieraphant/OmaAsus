@@ -20,6 +20,9 @@ for name in ("omaasus-qt", "desktop-test"):
         sys.exit(f"Guest hash mismatch for {name}")
     print("Guest verified", name, digest, flush=True)
 
+if Path("/test/screen.py").is_file():
+    sys.exit(subprocess.call([sys.executable, "-B", "/test/screen.py"]))
+
 suite = [sys.executable, "-B", "/test/virtual.py", "/build", "--slow"]
 print("Checking the offscreen launcher on its own bus", flush=True)
 result = subprocess.call([*suite, "--bus-only"])

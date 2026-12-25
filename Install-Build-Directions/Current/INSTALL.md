@@ -80,7 +80,7 @@ kbuildsycoca6 --noincremental
 
 ## Run
 
-The menu starts in simulation. Launch **OmaAsus Qt Harness** from the Plasma menu or open the main window from Konsole as the signed-in user. The app profile and brightness controls are session drafts.
+The menu starts in simulation. Launch **OmaAsus Qt Harness** from the Plasma menu or open the main window from Konsole as the signed-in user. Simulation and fixture profiles last until Quit. In live read-only mode, explicit profile saves and the default use `$XDG_CONFIG_HOME/omaasus-qt-harness/profiles-v1.json` (normally under `~/.config`). Uninstall leaves this user file in place. Drafts are never written to hardware.
 
 ```bash
 "$HOME/.local/bin/omaasus-qt"

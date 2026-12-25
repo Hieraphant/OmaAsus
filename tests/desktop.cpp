@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "items.h"
 #include "plasma.h"
 
 #include <QApplication>
@@ -9,7 +10,6 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QPushButton>
-#include <QQuickWindow>
 #include <QScreen>
 #include <QSignalSpy>
 #include <QTest>
@@ -124,6 +124,34 @@ private slots:
         blocked = true;
         QSKIP("LayerShellQt unavailable");
 #endif
+    }
+
+    void pages()
+    {
+        auto *main = session.mainWindow();
+        auto *quick = session.quickWindow();
+        session.toggleQuick();
+        QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
+        const QStringList controls{"thermalHistory", "powerGrid", "rx-mode",
+                                   "curvePlot", "gpuMode", "inspect"};
+        for (int i = 0; i < controls.size(); ++i) {
+            for (auto *win : {main, quick}) {
+                const auto button = QString("tab-%1").arg(i);
+                auto *tab = item(win, button);
+                QVERIFY2(tab && tab->isVisible(), qPrintable(button));
+                QSignalSpy swaps(win, &QQuickWindow::frameSwapped);
+                QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier,
+                                  tab->mapToScene(tab->boundingRect().center()).toPoint());
+                QCOMPARE(win->property("page").toInt(), i);
+                win->update();
+                QTRY_VERIFY_WITH_TIMEOUT(!swaps.isEmpty(), 15000);
+                auto *control = item(win, controls[i]);
+                QVERIFY2(control && control->isVisible() && control->width() > 0, qPrintable(controls[i]));
+                QVERIFY(!win->grabWindow().isNull());
+            }
+        }
+        session.toggleQuick();
+        QTRY_VERIFY(!quick->isVisible());
     }
 
     void shortcuts()

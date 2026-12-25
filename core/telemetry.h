@@ -6,6 +6,8 @@
 // One owner on the Qt thread. All slices are borrowed for the duration
 // of the callback only. No acquisition thread ever calls into Qt.
 extern "C" {
+struct ModeStep { int32_t target; bool restart; };
+ModeStep gpu_preview_step(int32_t current, int32_t target);
 struct FeedHandle;
 struct TextView {
     const char *data;

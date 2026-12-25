@@ -1,7 +1,6 @@
 #include "session.h"
 #include "plasma.h"
 
-#include <QActionGroup>
 #include <QApplication>
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
@@ -12,6 +11,7 @@
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QVBoxLayout>
 #include <utility>
 
@@ -21,10 +21,13 @@
 Session::Session(bool live, const QString &fixture)
     : m_feed(feed_open(live, fixture.isNull() ? nullptr : QFile::encodeName(fixture).constData()),
              feed_close),
-      m_sourceName(live ? "Read-only" : fixture.isNull() ? "Simulation" : "Fixture")
+      m_sourceName(live ? "Read-only" : fixture.isNull() ? "Simulation" : "Fixture"),
+      m_book(live ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                      + "/profiles-v1.json" : QString(), this)
 {
     // The display timer only observes snapshots. The worker keeps sampling
     // while the Qt thread is busy or both windows are hidden.
+    connect(&m_book, &Profiles::changed, this, &Session::settingsChanged);
     m_display.setInterval(100);
     connect(&m_display, &QTimer::timeout, this, &Session::present);
 }
@@ -124,7 +127,13 @@ void Session::present()
     const bool replaced = info.revision != m_report.value("revision").toULongLong();
     const bool reroute = replaced && frame.routes != m_routes;
     const bool redraw = replaced && frame.traces != m_traces;
+    const int lastBrightness = brightness();
     m_readings = std::move(frame.readings);
+    if (brightness() != lastBrightness)
+        emit settingsChanged();
+    const auto mode = m_readings.value("asus.gpu_mode").toMap();
+    if (!m_startMode.isEmpty() && (mode.value("stale").toBool() || mode.value("value") != m_startMode))
+        previewMode(-1);
     m_report = {{"revision", qulonglong(info.revision)}, {"sample", qulonglong(info.nativeSample)},
                 {"now", qint64(info.nowMs)}, {"apuAge", qint64(info.apuAgeMs)},
                 {"apuStale", info.apuStale}};
@@ -149,21 +158,47 @@ void Session::setRate(int v)
     emit settingsChanged();
 }
 
+int Session::brightness() const
+{
+    const auto lighting = m_book.drafts().value("keyboard").toMap();
+    const auto live = m_readings.value("keyboard.brightness").toMap();
+    return lighting.value("brightness", live.value("stale").toBool() ? -1 : live.value("value", -1)).toInt();
+}
+
 void Session::setBrightness(int v)
 {
-    const int next = qBound(0, v, 3);
-    if (next == m_brightness)
-        return;
-    m_brightness = next;
-    emit settingsChanged();
+    m_book.edit("keyboard", "brightness", qBound(0, v, 3));
 }
 
 void Session::setProfile(int v)
 {
-    if (v < 0 || v >= profiles().size() || v == profile())
-        return;
-    m_profile = v;
-    emit settingsChanged();
+    m_book.activate(v);
+}
+
+void Session::previewMode(int target)
+{
+    const QStringList modes{"Integrated", "Hybrid", "Ultimate"};
+    const auto mode = m_readings.value("asus.gpu_mode").toMap();
+    m_startMode.clear();
+    m_preview.clear();
+    int current = modes.indexOf(mode.value("value").toString());
+    if (current >= 0 && target >= 0 && target < modes.size() && current != target
+        && !mode.value("stale").toBool()) {
+        m_startMode = modes[current];
+        QStringList steps;
+        if (target == 0)
+            steps << "Integrated interrupts RX workloads.";
+        for (int count = 0; current != target && count < 2; ++count) {
+            const auto step = gpu_preview_step(current, target);
+            if (step.target < 0 || step.target >= modes.size())
+                break;
+            current = step.target;
+            steps << QString(step.restart ? "Switch to %1, restart and verify the pair."
+                                   : "Switch to %1 and verify the pair.").arg(modes[current]);
+        }
+        m_preview = steps.join(" ");
+    }
+    emit previewChanged();
 }
 
 bool Session::load()
@@ -242,17 +277,24 @@ void Session::configureTray()
     m_menu.addAction("Open main window", this, &Session::showMain);
     m_menu.addAction("Toggle Quick", this, &Session::toggleQuick);
     auto *submenu = m_menu.addMenu("App profile");
-    auto *group = new QActionGroup(submenu);
-    for (int i = 0; i < profiles().size(); ++i) {
-        auto *item = submenu->addAction(profiles().at(i));
-        item->setCheckable(true);
-        group->addAction(item);
-        item->setChecked(profile() == i);
-        connect(item, &QAction::triggered, this, [this, i] { setProfile(i); });
-        connect(this, &Session::settingsChanged, item, [this, i, item] {
+    auto rebuild = [this, submenu] {
+        submenu->clear();
+        const auto names = profiles();
+        for (int i = 0; i < names.size(); ++i) {
+            auto *item = submenu->addAction(names[i]);
+            item->setCheckable(true);
             item->setChecked(profile() == i);
-        });
-    }
+            connect(item, &QAction::triggered, this, [this, item, i] {
+                setProfile(i);
+                item->setChecked(profile() == i);
+            });
+            connect(this, &Session::settingsChanged, item, [this, i, item] {
+                item->setChecked(profile() == i);
+            });
+        }
+    };
+    rebuild();
+    connect(&m_book, &Profiles::namesChanged, this, rebuild);
     m_menu.addSeparator();
     m_menu.addAction("Quit OmaAsus Qt", this, &Session::quit);
     m_tray.setContextMenu(&m_menu);

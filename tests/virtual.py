@@ -48,7 +48,7 @@ def environment(root):
     return env
 
 
-def isolated(root, build, bus_only, slow=False, frames=False):
+def isolated(root, build, bus_only, slow=False, frames=False, child=None):
     try:
         probe(root)
     except OSError as error:
@@ -81,7 +81,7 @@ def isolated(root, build, bus_only, slow=False, frames=False):
       </policy>
     </busconfig>""")
     cmd = ["dbus-run-session", f"--config-file={config}", "--", PYTHON,
-           Path(__file__).resolve(), build, "--child"]
+           child or Path(__file__).resolve(), build, "--child"]
     if bus_only:
         cmd.append("--bus-only")
     if frames:

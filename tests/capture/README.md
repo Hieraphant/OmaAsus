@@ -33,7 +33,6 @@ long pages. Check the exit code and the file, size and scroll log. Missing
 fixture fields remain visible. Data can change between captures.
 
 The reference run used Qt 6.8.2 at 1× with the supplied 1920 × 1200 virtual
-screen. It produced 37 PNGs, including main views at 1280 × 1024 and Quick
-at 560 × 1040. Font metrics and page content can change the number of scroll
+screen. Main views were 1280 × 1024 and Quick views were 560 × 1040. Font metrics and page content can change the number of scroll
 views. The images show client content with offscreen service availability.
 Use the [KWin test](../tcg/README.md) for compositor and desktop behavior.

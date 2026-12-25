@@ -51,7 +51,7 @@ bool capture()
     main->resize(1280, 1024);
     qInfo() << "Qt" << qVersion() << "output" << main->screen()->size()
             << rate->property("text").toString();
-    // Let the actual H003 simulation populate history at its normal 2 Hz.
+    // Let the shared simulation populate history at its normal 2 Hz.
     QTest::qWait(15000);
     if (!click(main, "expandOrQuick") || !quick->isExposed())
         return false;

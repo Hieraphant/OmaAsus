@@ -1,7 +1,6 @@
 #include "launcher.h"
+#include "items.h"
 #include <QApplication>
-#include <QQuickItem>
-#include <QQuickWindow>
 #include <QScreen>
 #include <QDir>
 #include <QSaveFile>
@@ -10,21 +9,6 @@
 #include <QTest>
 #include <sys/inotify.h>
 #include <unistd.h>
-
-static QQuickItem *findItem(QQuickItem *parent, const QString &name)
-{
-    if (parent->objectName() == name)
-        return parent;
-    for (auto *child : parent->childItems())
-        if (auto *found = findItem(child, name))
-            return found;
-    return nullptr;
-}
-
-static QQuickItem *item(QQuickWindow *window, const QString &name)
-{
-    return findItem(window->contentItem(), name);
-}
 
 static bool click(QQuickWindow *window, const QString &name)
 {
@@ -37,6 +21,14 @@ static bool click(QQuickWindow *window, const QString &name)
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
     QCoreApplication::processEvents();
     return true;
+}
+
+// Invoke a control below the viewport without changing scroll or focus.
+static bool press(QQuickWindow *window, const QString &name)
+{
+    auto *button = item(window, name);
+    return button && button->isVisible() && button->isEnabled()
+        && QMetaObject::invokeMethod(button, "clicked");
 }
 
 static void writeFixture(const QTemporaryDir &root, const QString &name, const QByteArray &contents)
@@ -192,7 +184,7 @@ private slots:
             QSet<QString> routed;
             for (int page = 0; page < 6; ++page) {
                 QVERIFY(click(win, QString("tab-%1").arg(page)));
-                if (page == 0) {
+                if (page < 5) {
                     // Inspect the full route, including values in the cards.
                     auto *button = item(win, "sources");
                     QVERIFY(button);
@@ -379,7 +371,8 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(text(win, "asus.gpu_mode").startsWith(mode), 1800);
                 QTRY_VERIFY_WITH_TIMEOUT(text(win, "asus.sag").startsWith(bios), 1800);
                 auto *modes = item(win, "gpuMode");
-                QVERIFY(modes && !modes->isEnabled());
+                QVERIFY(modes && modes->isEnabled() == (selected >= 0));
+                QVERIFY(!item(win, "applyMode")->isEnabled());
                 QCOMPARE(modes->property("selection").toInt(), selected);
                 QCOMPARE(text(win, "asus.panel_od"), "On (1)");
             }
@@ -389,11 +382,14 @@ private slots:
         QCOMPARE(text(full, "keyboard.effect"), "Strobing (10)");
         QCOMPARE(text(full, "keyboard.speed"), "Medium (1)");
         capture(panel, "asus-readback");
+        QVERIFY(press(full, "gpuMode-2"));
+        QVERIFY(replay.modePreview().contains("restart"));
 
         put(asus + "dgpu_disable", "1");
         put(sag + "1", QByteArray::fromHex("ff01010000"));
         QVERIFY(click(panel, "refresh"));
         check("Integrated", 0, "Off");
+        QVERIFY(replay.modePreview().isEmpty());
         put(asus + "gpu_mux_mode", "0");
         put(sag + "2", QByteArray::fromHex("0700000001"));
         QVERIFY(click(full, "refresh"));
@@ -418,6 +414,8 @@ private slots:
         for (auto *win : {full, panel}) {
             QVERIFY(click(win, "tab-2"));
             QCOMPARE(text(win, "rx.mode"), "auto");
+            QVERIFY(!item(win, "rx-cap")->isEnabled());
+            QVERIFY(item(win, "rx-mode")->isEnabled());
             QCOMPARE(text(win, "igpu.mode"), "auto");
             QVERIFY(!item(win, "field-asus.gpu_mode"));
         }
@@ -636,6 +634,231 @@ private slots:
         capture(quick, "quick");
     }
 
+
+    void savedProfiles()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("settings/profiles.json");
+        Profiles book(path);
+        QVERIFY(!book.erase());
+        QVERIFY(!book.rename("Renamed"));
+        QVERIFY(!book.create("BALANCED", false));
+        QVERIFY(book.create("Custom", false));
+        QCOMPARE(book.active(), 1);
+        QCOMPARE(book.selected(), 3);
+        QVERIFY(book.rename("Travel"));
+        book.activate(3);
+        book.edit("cpu", "epp", "power");
+        book.edit("power", "fast", "42.5");
+        book.edit("0000:03:00.0", "cap", "99");
+        book.edit("0000:78:00.0", "cap", "99"); // no 680M cap
+        book.edit("os", "mode", "performance");
+        QVERIFY(book.save("0000:03:00.0"));
+        QCOMPARE(book.saved().size(), 1);
+        QVERIFY(!book.drafts().contains("0000:78:00.0"));
+        QVERIFY(!book.drafts().contains("os"));
+        QVERIFY(book.save("cpu"));
+        book.reset("cpu", false);
+        book.edit("cpu", "governor", "performance");
+        QVERIFY(book.save("cpu"));
+        QVERIFY(!book.saved()["cpu"].toMap().contains("epp"));
+        QVERIFY(book.makeDefault());
+        QVERIFY(book.create("Copy", true));
+        QCOMPARE(book.active(), 3);
+        QCOMPARE(book.saved(), book.current());
+        const auto before = book.drafts();
+        QVERIFY(book.clear("0000:03:00.0", "cap"));
+        QCOMPARE(book.drafts(), before);
+        QCOMPARE(book.current().size(), 2);
+        QCOMPARE(book.saved().size(), 1);
+        QVERIFY(book.undo());
+        QVERIFY(book.clear("", ""));
+        QVERIFY(book.saved().isEmpty());
+        book.activate(4);
+        QVERIFY(!book.drafts().contains("power"));
+        book.activate(3);
+        QCOMPARE(book.drafts(), before);
+
+        Profiles loaded(path);
+        QCOMPARE(loaded.active(), 3);
+        QCOMPARE(loaded.names().at(3), "Travel");
+        QCOMPARE(loaded.current(), book.current());
+        QVERIFY(!loaded.drafts().contains("power"));
+        loaded.select(4);
+        QVERIFY(loaded.saved().isEmpty());
+        QVERIFY(loaded.erase());
+        QVERIFY(loaded.erase());
+        QCOMPARE(loaded.fallback(), 1);
+        QCOMPARE(loaded.active(), 1);
+        writeFixture(temp, "settings/profiles.json", "invalid json");
+        Profiles damaged(path);
+        QVERIFY(!damaged.create("Overwrite", false));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), "invalid json");
+    }
+
+    void sharedEditors()
+    {
+        auto *book = session.book();
+        QVERIFY(book->path().isEmpty());
+        QVERIFY(!item(main, "retry")->isEnabled());
+        QVERIFY(!item(quick, "os-mode-0")->isEnabled());
+        main->resize(1220, 960);
+        for (auto *win : {main, quick})
+            QVERIFY(click(win, "tab-1"));
+        QTRY_COMPARE(item(main, "powerGrid")->property("columns").toInt(), 5);
+        QVERIFY(item(quick, "powerGrid")->property("columns").toInt() < 5);
+        QVERIFY(!item(main, "cpu-apply")->isEnabled());
+        QVERIFY(!item(quick, "power-apply")->isEnabled());
+        QVERIFY(press(quick, "cpu-boost-0"));
+        QCOMPARE(item(main, "cpu-boost")->property("selection").toInt(), 0);
+        auto *fast = item(main, "request-fast");
+        QVERIFY(fast);
+        main->requestActivate();
+        fast->forceActiveFocus();
+        QTRY_VERIFY(fast->hasActiveFocus());
+        QTest::keyClick(main, Qt::Key_4);
+        QTest::keyClick(main, Qt::Key_7);
+        const auto previous = session.report()["sample"].toULongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(session.report()["sample"].toULongLong() > previous, 2000);
+        QVERIFY(fast->hasActiveFocus());
+        QCOMPARE(item(quick, "request-fast")->property("text").toString(), "47");
+        QVERIFY(press(quick, "power-save"));
+        QVERIFY(!book->current().contains("cpu"));
+        QVERIFY(press(main, "power-reset"));
+        QCOMPARE(item(quick, "request-fast")->property("text").toString(), "");
+        QVERIFY(book->drafts().contains("cpu"));
+        QVERIFY(press(main, "cpu-reset"));
+        QVERIFY(!book->drafts().contains("cpu"));
+        book->edit("power", "fast", "47.1234");
+        QVERIFY(!item(quick, "power-save")->isEnabled());
+        book->reset("power", true);
+        QCOMPARE(fast->property("text").toString(), "47");
+
+        for (auto *win : {main, quick})
+            QVERIFY(click(win, "tab-2"));
+        for (const auto &id : {"igpu-mode", "rx-mode"}) {
+            auto *box = item(quick, id);
+            QVERIFY(box && box->isEnabled());
+            QCOMPARE(box->property("count").toInt(), 8);
+        }
+        QVERIFY(press(main, "rx-details"));
+        QVERIFY(item(main, "field-rx.smartshift_apu"));
+        QVERIFY(!item(quick, "field-rx.smartshift_apu"));
+        QVERIFY(press(quick, "igpu-clocks"));
+        QVERIFY(item(quick, "field-igpu.pp_od_clk_voltage"));
+        QVERIFY(press(main, "rx-thresholds"));
+        QVERIFY(item(main, "field-rx.junction.crit_hyst"));
+        const QString pci = "0000:03:00.0";
+        for (const auto &bad : {"121", "89", "100.3", "-94"}) {
+            book->edit(pci, "cap", bad);
+            QVERIFY(!item(quick, pci + "-save")->isEnabled());
+            QVERIFY(item(quick, "rx-mode")->isEnabled());
+        }
+        book->edit(pci, "cap", "105");
+        QVERIFY(press(main, pci + "-save"));
+        QCOMPARE(book->current()[pci].toMap().size(), 1);
+        QVERIFY(!book->current().contains("0000:78:00.0"));
+        book->edit(pci, "cap", "125");
+        book->edit(pci, "mode", "low");
+        QVERIFY(press(quick, pci + "-save"));
+        QCOMPARE(book->current()[pci].toMap()["cap"].toString(), "105");
+        QCOMPARE(book->current()[pci].toMap()["mode"].toString(), "low");
+        QCOMPARE(book->drafts()[pci].toMap()["cap"].toString(), "125");
+        book->edit(pci, "cap", "108");
+        QVERIFY(press(quick, pci + "-reset"));
+        QCOMPARE(item(main, "rx-cap")->property("text").toString(), "105");
+
+        for (auto *win : {main, quick})
+            QVERIFY(click(win, "tab-4"));
+        QVERIFY(press(quick, "gpuMode-0"));
+        QVERIFY(session.modePreview().contains("interrupts"));
+        QCOMPARE(item(main, "transition")->property("text").toString(), session.modePreview());
+        QCOMPARE(item(main, "gpuMode")->property("selection").toInt(), 1);
+        QVERIFY(press(main, "cancelMode"));
+        QVERIFY(session.modePreview().isEmpty());
+        QVERIFY(press(quick, "speed-1"));
+        QVERIFY(press(main, "effect-2"));
+        QVERIFY(press(quick, "light-0"));
+        QVERIFY(press(main, "keyboard-save"));
+        const auto lighting = book->current()["keyboard"].toMap();
+        QCOMPARE(lighting["brightness"].toInt(), 0);
+        QCOMPARE(lighting["effect"].toInt(), 10);
+        QCOMPARE(lighting["speed"].toInt(), 1);
+
+        for (auto *win : {main, quick})
+            QVERIFY(click(win, "tab-5"));
+        QVERIFY(press(main, "recheck"));
+        QTRY_VERIFY_WITH_TIMEOUT(item(main, "recheck")->isEnabled(), 2400);
+        QVERIFY(press(quick, "clear-power-fast"));
+        QVERIFY(!item(main, "clear-power-fast"));
+        QCOMPARE(book->drafts()["power"].toMap()["fast"].toString(), "47");
+        QVERIFY(press(main, "undo-profile"));
+        QVERIFY(item(quick, "clear-power-fast"));
+        auto *name = item(main, "profile-name");
+        QVERIFY(name && name->setProperty("text", "Desk"));
+        QVERIFY(press(main, "copy-profile"));
+        QCOMPARE(book->active(), 1);
+        QCOMPARE(item(quick, "inspect")->property("currentIndex").toInt(), 3);
+        QVERIFY(press(quick, "activate-profile"));
+        QCOMPARE(session.profile(), 3);
+        QVERIFY(click(main, "tab-0"));
+        QVERIFY(item(main, "profile-1") && !item(main, "profile-1")->property("selected").toBool());
+        QVERIFY(book->erase());
+        QCOMPARE(session.profile(), 1);
+        main->resize(1000, 720);
+    }
+
+    void curveGestures()
+    {
+        main->resize(1180, 960);
+        for (auto *win : {main, quick})
+            QVERIFY(click(win, "tab-3"));
+        auto *book = session.book();
+        QVERIFY(press(quick, "preset-0"));
+        auto curve = [book](const QString &group) {
+            return book->current()[group].toMap()["curve"].toList();
+        };
+        const auto before = curve("fan.cpu");
+        QCOMPARE(before.size(), 8);
+        QCOMPARE(before.first().toList().at(0).toInt(), 30);
+        QVERIFY(press(quick, "fan-1"));
+        QVERIFY(press(quick, "preset-2"));
+        const auto other = curve("fan.gpu");
+        QCOMPARE(other.size(), 8);
+        QVERIFY(other != before);
+        auto *plot = item(main, "curvePlot");
+        QVERIFY(plot);
+        QTRY_VERIFY(plot->width() > 600);
+        auto position = [plot](double t, double duty) {
+            const auto x = plot->property("xOrigin").toDouble() + plot->property("w").toDouble()*t/100;
+            const auto y = plot->property("yOrigin").toDouble() + plot->property("h").toDouble()*(100-duty)/100;
+            return plot->mapToScene({x, y}).toPoint();
+        };
+        const auto start = position(30, 20), end = position(97, 100);
+        QTest::mousePress(main, Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(main, end, 20);
+        QCOMPARE(curve("fan.cpu"), before);
+        QTest::mouseRelease(main, Qt::LeftButton, Qt::NoModifier, end);
+        const auto updated = curve("fan.cpu");
+        QCOMPARE(updated.size(), 8);
+        for (int i = 0; i < 8; ++i) {
+            QCOMPARE(updated[i].toList().at(0).toInt(), 93+i);
+            QCOMPARE(updated[i].toList().at(1).toInt(), 100);
+        }
+        QCOMPARE(curve("fan.gpu"), other);
+        QCOMPARE(session.readings()["fan.cpu.mode"].toMap()["value"].toString(), "Auto (2)");
+        QVERIFY(click(quick, "tab-5"));
+        QVERIFY(press(quick, "clear-fan.cpu-curve"));
+        QVERIFY(!book->current().contains("fan.cpu"));
+        QVERIFY(book->drafts().contains("fan.cpu"));
+        QVERIFY(press(quick, "undo-profile"));
+        QCOMPARE(curve("fan.cpu"), updated);
+        main->resize(1000, 720);
+    }
+
     void launcherQueue()
     {
         // A second process may reach /Launcher before QML has finished loading.
@@ -671,6 +894,9 @@ private slots:
 
 int main(int argc, char **argv)
 {
+    QTemporaryDir settings;
+    if (!settings.isValid()) return 1;
+    qputenv("XDG_CONFIG_HOME", settings.path().toUtf8());
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     app.setWindowIcon(QIcon(":/resources/omaasus.svg"));

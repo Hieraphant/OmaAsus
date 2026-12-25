@@ -12,6 +12,7 @@ ColumnLayout {
     required property int page
     required property bool compact
     property bool sources: false
+    onPageChanged: sources = false
     readonly property string route: compact && page === 0 ? "quick" : String(page)
     property var summaryKeys: []
     readonly property var readings: session.readings
@@ -21,6 +22,7 @@ ColumnLayout {
         key => readings[key]?.error || readings[key]?.stale).join(",")
     readonly property var groups: {
         const all = session.routes[route] ?? []
+        if (page > 0 && page < 5 && !sources) return []
         if (sources || !summaryKeys.length) return all
         const failures = failedCards.split(",")
         const result = []
@@ -37,9 +39,9 @@ ColumnLayout {
         Layout.fillWidth: true
         Text {
             Layout.fillWidth: true
-            text: root.page < 2 ? Readings.reportAge(root.session.report)
+            text: root.page === 1 ? Readings.reportAge(root.session.report)
                                  : "Sensor readings"
-            color: root.page < 2 && root.session.report.apuStale ? Jade.amber : Jade.muted
+            color: root.page === 1 && root.session.report.apuStale ? Jade.amber : Jade.muted
             font.pixelSize: 13
             wrapMode: Text.Wrap
         }
@@ -101,7 +103,7 @@ ColumnLayout {
                             Rectangle { Layout.fillWidth: true; height: 1; color: Jade.line }
                             Text {
                                 Layout.fillWidth: true
-                                text: row.field?.label ?? row.key
+                                text: row.key === "system.config" ? "Ground-Master config" : row.field?.label ?? row.key
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 font.pixelSize: 12
@@ -116,18 +118,6 @@ ColumnLayout {
                                 font.pixelSize: text.length > 60 ? 12 : 15
                                 font.weight: Font.Medium
                                 wrapMode: Text.Wrap
-                            }
-                            Loader {
-                                active: row.key === "asus.gpu_mode"
-                                visible: active
-                                Layout.fillWidth: true
-                                sourceComponent: Choice {
-                                    objectName: "gpuMode"
-                                    enabled: false
-                                    opacity: 1
-                                    labels: ["Integrated", "Hybrid", "Ultimate"]
-                                    selection: row.field?.stale ? -1 : labels.indexOf(row.field?.value)
-                                }
                             }
                             Loader {
                                 active: row.fan || row.load

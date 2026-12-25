@@ -22,7 +22,7 @@ add_custom_target(telemetry
     COMMAND "${CARGO}" build ${CARGO_ARGS} ${RUST_FLAGS}
     BYPRODUCTS "${RUST_LIB}" VERBATIM)
 
-add_library(harness STATIC desktop/launcher.h desktop/session.cpp desktop/plasma.cpp)
+add_library(harness STATIC desktop/launcher.h desktop/profiles.cpp desktop/session.cpp desktop/plasma.cpp)
 add_dependencies(harness telemetry)
 target_include_directories(harness PUBLIC desktop core)
 target_link_libraries(harness PUBLIC Qt6::Quick Qt6::Widgets Qt6::DBus
@@ -51,8 +51,11 @@ function(add_surface target main)
     target_link_libraries(${target} PRIVATE harness)
     qt_add_resources(${target} embedded PREFIX "/" FILES
         qml/Shell.qml qml/Palette.qml qml/qmldir qml/JadeButton.qml
-        qml/Choice.qml qml/RangeRow.qml qml/Dashboard.qml qml/History.qml qml/Readings.js
-        qml/Settings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
+        qml/Choice.qml qml/RangeRow.qml qml/Trend.qml qml/Dashboard.qml qml/History.qml qml/Readings.js
+        qml/Card.qml qml/Note.qml qml/Metric.qml qml/Actions.qml qml/Pick.qml qml/Input.qml
+        qml/Requests.js qml/Processor.qml qml/Power.qml qml/Graphics.qml
+        qml/Cooling.qml qml/Curve.qml qml/Asus.qml
+        qml/Setup.qml qml/ProfilePanel.qml qml/Settings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
         resources/omaasus.svg resources/dashboard.svg resources/processor.svg
         resources/graphics.svg resources/cooling.svg resources/asus.svg
         resources/settings.svg resources/quick.svg resources/expand.svg resources/close.svg)

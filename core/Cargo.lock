@@ -132,7 +132,7 @@ dependencies = [
 [[package]]
 name = "fa617nt-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/Hieraphant/OmaAsus.git?rev=70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e#70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e"
+source = "git+https://github.com/Hieraphant/OmaAsus.git?rev=a18b575a47cca95650680072ace50d35c5164a2b#a18b575a47cca95650680072ace50d35c5164a2b"
 dependencies = [
  "tokio",
  "zbus",

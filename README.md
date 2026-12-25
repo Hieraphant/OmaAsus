@@ -3,10 +3,10 @@
 This branch is a desktop experiment for the ASUS TUF A16 FA617NT on Plasma 6. Run it alongside the Iced work without installing a helper or replacing the working application. The binary, session bus name and shortcut action have their own identities.
 
 **Simulation is the default.** The main window and Quick share one
-[Ground-Master H003 feed](https://github.com/Hieraphant/OmaAsus/tree/70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e/Development-and-Tracking/Latest-Build/telemetry).
+[Ground-Master H005 feed](https://github.com/Hieraphant/OmaAsus/tree/a18b575a47cca95650680072ace50d35c5164a2b/Development-and-Tracking/Latest-Build/telemetry).
 Rust owns the read-only collectors, scheduling, cache, history and page sections.
 The [Qt bridge](core/src/lib.rs) passes complete snapshots to one desktop session.
-Changing the app profile or brightness draft only updates this session.
+In simulation and fixture mode, profiles and drafts last until Quit.
 The application has no hardware writer. An explicitly assigned Plasma shortcut
 can persist through the desktop.
 
@@ -17,9 +17,9 @@ session bus forwards the window action to the existing process.
 
 | Launch option | Data source |
 | --- | --- |
-| No source option | H003 synthetic files through the shared parsers. |
+| No source option | H005 synthetic files through the shared parsers. |
 | `--fixture /path/to/tree` | A local directory containing captured `sys/`, `proc/`, `services/` and `ryzenadj.txt` inputs. Missing inputs stay unavailable. |
-| `--read-only` | Explicit live collection. H003 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
+| `--read-only` | Explicit live collection. H005 reads kernel files, probes service presence and runs the installed RyzenAdj report command. |
 
 Use simulation or a fixture for unprivileged testing. The [installation baseline](Install-Build-Directions/Installed-Software.md#ryzenadj)
 installs `/usr/local/bin/ryzenadj` as root with mode `4755`. Live collection calls
@@ -31,7 +31,38 @@ The two offline modes avoid the live collectors. No fixture directory is bundled
 The [window tests](tests/smoke.cpp) construct temporary examples including binary
 firmware data. The source label and helper status are separate in both windows.
 **Sources** reveals the source, age and any read failure. **Refresh** on Graphics
-or ASUS asks H003 for the corresponding details on its next native poll.
+or ASUS asks H005 for the corresponding details on its next native poll.
+Settings → **Re-check** refreshes inventory and service ownership together
+without starting any services.
+
+## Try the QH-05 editors
+
+Every page is available in both windows. Their tabs and expanded details are
+independent. Both edit the same active profile. Hardware actions, automatic
+reapplication, Retry and manual OS mode remain inactive.
+
+- **Processor** keeps CPU requests separate from 15 power and thermal inputs.
+  Choose Powersave before editing EPP. Revert affects CPU only. Clear draft
+  empties the power inputs and behavior choice. Load profile draft restores them.
+- **Graphics** keeps one request per PCI address. A blank RX cap leaves the cap
+  unmanaged. Enter whole watts within the two fresh bounds. Expand a card to
+  inspect PCIe, memory, thresholds or driver tables.
+- **Cooling** saves a preset or released point to the selected fan in the active
+  profile. Drag a point or select a point and use the arrow keys. PWM is a
+  preview. The firmware table and observed RPM continue to come from the feed.
+- **ASUS** previews the steps for a manual GPU Mode change. The selection
+  follows the confirmed pair. Edit keyboard brightness, effect and speed
+  independently. Save to profile records the available selections.
+- **Settings** lets you inspect a profile without activating it. Enter a name
+  before New, Duplicate or Rename. Activate changes the local selection. Clear
+  removes a saved override or all overrides, preserves drafts and offers Undo.
+  The default is the local fallback when deleting an active profile.
+
+In live read-only mode, explicit profile saves and the default are stored under
+the Qt application config directory in `profiles-v1.json` using atomic file
+replacement. Drafts and Undo stay in memory. An invalid profile file blocks
+saving so its contents survive. The separate Ground-Master config path in
+inventory is informational. Qt leaves that file untouched.
 
 ## Build on Kubuntu with Plasma 6
 
@@ -59,7 +90,7 @@ ctest --test-dir "$HOME/OmaAsus-Qt/build" --output-on-failure
 "$HOME/OmaAsus-Qt/build/omaasus-qt"
 ```
 
-For an existing checkout, follow [Update](Install-Build-Directions/Current/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake builds a Rust static library. Cargo fetches the pinned H003 revision and its crates on the first build unless already cached. No second checkout or Iced installation is needed. Cargo may refresh its lockfile. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
+For an existing checkout, follow [Update](Install-Build-Directions/Current/INSTALL.md#update). After an edit, run the build command again. Running from the build folder requires no installation or service setup. CMake builds a Rust static library. Cargo fetches the pinned H005 revision and its crates on the first build unless already cached. No second checkout or Iced installation is needed. Cargo may refresh its lockfile. QML and the application icons are embedded. Qt, the Qt platform and image plugins, QML modules, and optional KDE libraries remain system dependencies.
 
 The command above requires both KDE adapters. For a plain Qt comparison use a separate build directory, omit both `CMAKE_REQUIRE_FIND_PACKAGE_` options and set `-DENABLE_PLASMA=OFF`. The configure log reports which KDE features were detected. Without LayerShellQt on Wayland, the compositor chooses the position. X11 requests placement within the screen's available geometry. A fallback placement result does not establish KWin behavior.
 
@@ -73,7 +104,7 @@ The command above requires both KDE adapters. For a plain Qt comparison use a se
 
 ## Testing and comparison
 
-CTest runs bridge tests, the shortcut recorder and offscreen Qt tests with the software renderer. The window suite checks both sets of six tabs, fixture recovery, single-stream sampling, firmware readback and graph bounds. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. The optional `OMAASUS_CAPTURE` setting selects an output directory for screenshots from the `windows` test.
+CTest runs bridge tests, the shortcut recorder and offscreen Qt tests with the software renderer. The window suite checks both sets of six tabs, fixture recovery, single-stream sampling, firmware readback, graph bounds, editing, fan gestures and profile persistence. With `dbus-run-session` and `gdbus` installed, it also checks the second-launch path on a private session bus. The optional `OMAASUS_CAPTURE` setting selects an output directory for screenshots from the `windows` test.
 
 To capture all six tabs of both windows from the running release, use the
 [standalone capture plugin](tests/capture/README.md). The [offline KWin

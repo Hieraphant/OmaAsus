@@ -9,5 +9,5 @@ publish = false
 crate-type = ["staticlib"]
 
 [dependencies]
-fa617nt-telemetry = { git = "https://github.com/Hieraphant/OmaAsus.git", rev = "70cfabc228c3411e43e28912e9d1dfcc5fbcdf9e" }
+fa617nt-telemetry = { git = "https://github.com/Hieraphant/OmaAsus.git", rev = "a18b575a47cca95650680072ace50d35c5164a2b" }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }

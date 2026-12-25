@@ -17,8 +17,8 @@ Window {
     color: compact ? "transparent" : Jade.background
     flags: compact ? Qt.Tool | Qt.FramelessWindowHint : Qt.Window
     visible: false
-    width: compact ? 560 : Math.min(1000, Screen.desktopAvailableWidth)
-    height: compact ? 700 : Math.min(744, Screen.desktopAvailableHeight)
+    width: compact ? 560 : Math.min(1180, Screen.desktopAvailableWidth - 32)
+    height: compact ? 700 : Math.min(1010, Screen.desktopAvailableHeight - 56)
     minimumWidth: compact ? 0 : 640
     minimumHeight: compact ? 0 : 420
     onClosing: event => {

@@ -104,6 +104,8 @@ home and no system bus or D-Bus service activation. Both runs use
   360 × 410 test window waits for KWin to confirm (12, 12), (460, 12)
   and (908, 12) in turn. For the unmodified application the runner checks
   that the same PID showed main and the 560 × 768 Quick at (704, 16).
+- `Desktop::pages()` passes after clicking each tab in both windows, waiting
+  for frame swaps, checking a page-specific control and grabbing each window.
 - KGlobalAccel ready, registration, cancellation, rejected conflict,
   local action, service-delivered toggle and clear. No skipped Qt cases.
 - One D-Bus owner through four repeat launches. StatusNotifier registration,
@@ -118,3 +120,49 @@ The watcher and tray host are simulated. The test does not establish
 physical keyboard delivery, appearance in a real Plasma panel, physical
 DPI, hardware telemetry or control. For the page images use the separate
 [release capture](../capture/README.md).
+
+## Capture Dashboard and Quick together
+
+This is a separate boot. The guest runs the release executable directly
+with simulation, a private bus and `QT_QPA_PLATFORM=wayland`. Only KWin
+uses the in-memory Xvfb output. No X server, display socket, capture plugin
+or screenshot utility is needed on the host. The loader needs matching
+X11 data (`rgb.txt`, `XErrorDB`), `xkbcomp` and Qt's xcb platform plugin
+in the staging inputs or desktop runtime. The only additional archive
+used here was Debian 13 amd64 Xvfb. Put the following file into the
+verified cache before going offline.
+
+`pool/main/x/xorg-server/xvfb_21.1.16-1.3+deb13u4_amd64.deb`
+
+Use the same checkout, build, work directory and kernel as above. Choose
+new output paths on each run.
+
+```sh
+file="$cache/xvfb_21.1.16-1.3+deb13u4_amd64.deb"
+digest=893d87bf159b6de077a929fc796a73c39f837d45310b2076e3eeebebb80552b6
+printf '%s  %s\n' "$digest" "$file" | sha256sum -c -
+extra="$work/display"
+mkdir "$extra"
+dpkg-deb -x "$file" "$extra"
+TMPDIR="$work" timeout -k 10s 2100s python3 -u tests/tcg/run.py "$build" \
+    --stage "$stage" --stage "$extra" --kernel "$kernel" \
+    --screen "$work/desktop.png" >"$work/screen.log" 2>&1 || {
+    status=$?
+    cat "$work/screen.log"
+    exit "$status"
+}
+cat "$work/screen.log"
+sha256sum "$work/desktop.png"
+```
+
+[screen.py](screen.py) starts KWin Wayland at 1800 × 1080 with software
+compositing and the server decoration plugin disabled. A KWin script moves the main window
+to (16, 16). The second invocation asks the existing owner to show Quick.
+LayerShellQt places Quick. The test checks the owning PID, waits 16 seconds
+for history and reads the whole composited display from guest memory.
+It converts the XWD framebuffer to a lossless PNG at native resolution.
+The serial receiver requires the digest, both KWin frames for one client
+PID, Quick at (1224, 16) with size 560 × 1040, a successful guest marker
+and a clean QEMU exit before creating the new file. Compare its digest
+with `QHFRAME` and inspect both windows. This does not test the Plasma
+panel, monitor hardware or native input delivery.

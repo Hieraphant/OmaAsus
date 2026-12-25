@@ -1,6 +1,7 @@
 #pragma once
 
 #include "telemetry.h"
+#include "profiles.h"
 #include <QAction>
 #include <memory>
 #include <QMenu>
@@ -23,7 +24,9 @@ class Session final : public QObject {
     Q_PROPERTY(int rate READ rate WRITE setRate NOTIFY settingsChanged)
     Q_PROPERTY(int profile READ profile WRITE setProfile NOTIFY settingsChanged)
     Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY settingsChanged)
-    Q_PROPERTY(QStringList profiles READ profiles CONSTANT)
+    Q_PROPERTY(QStringList profiles READ profiles NOTIFY settingsChanged)
+    Q_PROPERTY(Profiles *book READ book CONSTANT)
+    Q_PROPERTY(QString modePreview READ modePreview NOTIFY previewChanged)
     Q_PROPERTY(int edge READ edge WRITE setEdge NOTIFY layoutChanged)
     Q_PROPERTY(int panelWidth READ panelWidth WRITE setPanelWidth NOTIFY layoutChanged)
     Q_PROPERTY(int panelHeight READ panelHeight WRITE setPanelHeight NOTIFY layoutChanged)
@@ -46,12 +49,16 @@ public:
     QVariantMap routes() const { return m_routes; }
     QString sourceName() const { return m_sourceName; }
     int rate() const { return m_rate; }
-    int profile() const { return m_profile; }
-    int brightness() const { return m_brightness; }
+    int profile() const { return m_book.active(); }
+    int brightness() const;
     void setRate(int value);
     void setProfile(int value);
     void setBrightness(int value);
-    QStringList profiles() const { return {"Power saver", "Balanced", "Performance"}; }
+    QStringList profiles() const { return m_book.names(); }
+
+    Profiles *book() { return &m_book; }
+    QString modePreview() const { return m_preview; }
+    Q_INVOKABLE void previewMode(int target);
 
     int edge() const { return m_edge; }
     int panelWidth() const { return m_width; }
@@ -80,6 +87,7 @@ public slots:
 
 signals:
     void sampled();
+    void previewChanged();
     void tracesChanged();
     void routesChanged();
     void settingsChanged();
@@ -99,7 +107,9 @@ private:
 
     std::unique_ptr<FeedHandle, decltype(&feed_close)> m_feed;
     const QString m_sourceName;
-    int m_rate = 2, m_profile = 1, m_brightness = 2;
+    Profiles m_book;
+    QString m_preview, m_startMode;
+    int m_rate = 2;
     int m_edge = 2, m_width = 560, m_height = 1040, m_margin = 16, m_alpha = 97;
     QTimer m_display;
     QVariantMap m_readings, m_report, m_traces, m_routes;
