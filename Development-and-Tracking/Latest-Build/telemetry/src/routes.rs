@@ -29,6 +29,7 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
             _ if rpm => (4, "Fan speeds"),
             "apu.fast.value" | "apu.stapm.limit" => (5, "RyzenAdj · package"),
             _ if key.starts_with("aux.") => (6, "Other temperatures"),
+            "rx.status" | "igpu.status" | "system.helper" => (7, "Device status"),
             "rx.cap"
             | "rx.cap_min"
             | "rx.cap_max"
@@ -36,7 +37,7 @@ fn route(page: Page, quick: bool, key: &str) -> Option<(u8, &'static str)> {
             | "keyboard.max_brightness"
                 if quick =>
             {
-                (7, "Quick readings")
+                (8, "Quick readings")
             }
             _ => return None,
         },

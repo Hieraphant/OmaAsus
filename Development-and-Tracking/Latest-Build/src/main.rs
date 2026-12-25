@@ -1,4 +1,5 @@
 mod activation;
+mod dashboard;
 mod model;
 mod readings;
 use fa617nt_telemetry as telemetry;

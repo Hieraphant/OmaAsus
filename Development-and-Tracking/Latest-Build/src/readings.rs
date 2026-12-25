@@ -322,6 +322,9 @@ pub fn content(
     let snapshot = session.telemetry.snapshot();
     let store = snapshot.as_ref();
     let now = Instant::now();
+    if page == Page::Dashboard && !sources {
+        return crate::dashboard::content(&snapshot, session, surface, now, demand, wide);
+    }
     let view = View {
         store,
         now,

@@ -15,7 +15,9 @@ name = "omaasus"
 path = "src/main.rs"
 
 [dependencies]
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "tokio", "wayland", "x11"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "advanced", "crisp", "tokio", "wayland", "x11"] }
+# Enable paths on the existing software renderer only.
+iced_tiny_skia = { version = "0.14", default-features = false, features = ["geometry"] }
 ksni = "0.3.6"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 fa617nt-telemetry = { path = "telemetry" }

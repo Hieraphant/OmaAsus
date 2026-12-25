@@ -24,7 +24,15 @@ pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
         "processor : 0\nmodel name : AMD Ryzen 7 7735HS\nphysical id : 0\ncore id : 0\ncpu cores : 1",
     );
     put(&format!("{cpu}/online"), "0");
-    let stat = format!("{} 0 0 {} 0 0 0 0", tick * 30, tick * 70);
+    // /proc/stat exposes cumulative counters. Even when a poll is skipped
+    // the delta must describe the whole interval without a counter reset.
+    let load = [
+        30, 30, 30, 27, 19, 23, 18, 21, 44, 62, 45, 28, 26, 28, 20, 17, 12, 19, 15, 22, 32, 38, 21,
+    ];
+    let period = load.len() as u64;
+    let busy = tick / period * load.iter().sum::<u64>()
+        + load[..(tick % period) as usize].iter().sum::<u64>();
+    let stat = format!("{busy} 0 0 {} 0 0 0 0", tick * 100 - busy);
     put("/proc/stat", &format!("cpu {stat}\ncpu0 {stat}"));
     for (file, value) in [
         ("scaling_cur_freq", "3300000"),
@@ -40,10 +48,21 @@ pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
         put(&format!("{cpu}/cpu0/cpufreq/{file}"), value);
     }
     put("/sys/class/hwmon/hwmon1/name", "k10temp");
+    for (i, sensor, label, degrees) in [
+        (5, "nvme", "Composite", 42),
+        (6, "spd5118", "DIMM 1", 44),
+        (7, "spd5118", "DIMM 2", 43),
+        (8, "acpitz", "Thermal zone", 41),
+    ] {
+        let dir = format!("/sys/class/hwmon/hwmon{i}");
+        put(&format!("{dir}/name"), sensor);
+        put(&format!("{dir}/temp1_label"), label);
+        put(&format!("{dir}/temp1_input"), &(degrees * 1000).to_string());
+    }
     put("/sys/class/hwmon/hwmon1/temp1_label", "Tctl");
     put(
         "/sys/class/hwmon/hwmon1/temp1_input",
-        &((44 + wave(24)) * 1000).to_string(),
+        &((43 + wave(24) + wave(7)) * 1000).to_string(),
     );
     put(
         "/sys/firmware/efi/efivars/AsusAmdAaSag-00000000-0000-0000-0000-000000000001",
@@ -90,12 +109,12 @@ pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
         }
     }
 
-    for (pci, card, edge) in [(IGPU, 0, 42 + wave(12)), (DGPU, 1, 39 + wave(32))] {
+    for (pci, card, edge) in [(IGPU, 0, 39 + wave(14)), (DGPU, 1, 37 + wave(26) + wave(5))] {
         let root = format!("{pci}/hwmon/hwmon{}", card + 3);
         put(&format!("{pci}/power/runtime_status"), "active");
         put(
             &format!("{pci}/gpu_busy_percent"),
-            &(10 + wave(60)).to_string(),
+            &(5 + wave(36) * 2 + wave(9) * 3).to_string(),
         );
         put(&format!("{pci}/power_dpm_force_performance_level"), "auto");
         put(&format!("{pci}/mem_info_vram_used"), "268435456");
@@ -110,17 +129,26 @@ pub(super) fn files(tick: u64) -> BTreeMap<String, String> {
             ("power1_cap_min", "90000000"),
             ("power1_cap_max", "120000000"),
             ("power1_cap_default", "100000000"),
-            ("power1_average", "18000000"),
         ] {
             put(&format!("{root}/{file}"), value);
         }
         put(&format!("{root}/temp1_input"), &(edge * 1000).to_string());
+        let watts = if pci == DGPU {
+            22 + wave(18)
+        } else {
+            14 + wave(13)
+        };
+        put(
+            &format!("{root}/power1_average"),
+            &(watts * 1_000_000).to_string(),
+        );
     }
     put(
         "/ryzenadj.txt",
         &format!(
-            "CPU Family: Rembrandt\nPM Table Version: 450005\n| THM VALUE CORE | {} |\n| STAPM LIMIT | 174 |\n| STT VALUE APU | 36.7 |\n| STT VALUE dGPU | 40.8 |\n| PPT VALUE APU | 10.6 |\n| PPT VALUE FAST | 18.4 |",
-            45 + wave(24)
+            "CPU Family: Rembrandt\nPM Table Version: 450005\n| THM VALUE CORE | {} |\n| STAPM LIMIT | 174 |\n| STT VALUE APU | 36.7 |\n| STT VALUE dGPU | 40.8 |\n| PPT VALUE APU | 10.618 |\n| PPT VALUE FAST | {}.4 |",
+            45 + wave(24),
+            12 + wave(39)
         ),
     );
     files

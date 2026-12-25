@@ -21,8 +21,8 @@ with the source and lockfile from the same Ground-Master revision.
 ```sh
 cargo fmt --all --check
 cargo build -p fa617nt-telemetry
-cargo build --workspace
-cargo test --workspace --no-run
+cargo build --workspace --release
+cargo test --workspace --release --no-run
 ```
 
 Run the resulting test executables from the verification worktree.
@@ -45,7 +45,7 @@ The graphical session, tray and single-instance activation still use the desktop
 Quit from the tray before switching sources.
 
 A second launch focuses the existing main window on the same session bus.
-Run `./target/debug/omaasus toggle` to show or hide Quick. If started this way
+Run `./target/release/omaasus toggle` to show or hide Quick. If started this way
 with no existing instance, only Quick opens. Without a session bus, each
 launch runs independently.
 
@@ -63,6 +63,25 @@ launch runs independently.
 
 If the tray is unavailable, the last window minimizes on close. Use **Quit**
 in its header to exit. The offline checks need no laptop hardware or helper.
+
+## Reading the Dashboard
+
+Dashboard and Quick take a snapshot of the same store on each redraw.
+Hover a graph to inspect an earlier sample. Time runs left to right. A gap
+marks a failed read for that channel. Load ranges from 0 to 100 percent.
+The temperature traces share a range and PPT fast has its own time scale.
+The fan gauges use each fan's highest observed RPM this session. A full
+bar can mean the fan has just set a new peak.
+
+Hover a measurement for its source, age and any error. **Sources** opens
+the detailed readings on that surface. **Hide sources** returns to the
+graphs. The RX's runtime state applies to its own sensors. A sleeping
+RX can still have a valid skin reading from RyzenAdj.
+
+The highlighted profile follows the simulated tray selection. No settings
+are applied. The profile buttons, Retry, manual OS mode and keyboard
+brightness are inactive. Only brightness shows device readback in the
+Quick controls. This build never queries the active OS power mode.
 
 ## Reusing the reader
 

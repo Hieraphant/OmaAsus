@@ -85,13 +85,21 @@ fn header(quick: bool, tray_missing: bool) -> Element<'static, Message> {
     } else {
         ("Toggle Quick", Message::ToggleQuick)
     };
-    line.push(
+    line = line.push(
         button(text(label).size(13))
             .padding([8, if quick { 7 } else { 12 }])
             .style(action(false))
             .on_press(message),
-    )
-    .into()
+    );
+    if quick {
+        line = line.push(
+            button(text("×").size(17))
+                .style(action(false))
+                .padding([5, 8])
+                .on_press(Message::ToggleQuick),
+        );
+    }
+    line.into()
 }
 
 fn tabs(surface: Surface, active: Page) -> Element<'static, Message> {
@@ -106,7 +114,7 @@ fn tabs(surface: Surface, active: Page) -> Element<'static, Message> {
                 .align_x(Center);
             line = line.push(
                 button(label)
-                    .padding([10, 2])
+                    .padding([8, 2])
                     .width(Fill)
                     .style(action(active == page))
                     .on_press(Message::Navigate(surface, page)),
@@ -132,8 +140,8 @@ pub fn shell(
         scrollable(body).spacing(6).height(Fill).width(Fill).into()
     });
     let frame = column![header(quick, tray_missing), tabs(surface, page), workspace]
-        .spacing(if quick { 12 } else { 22 })
-        .padding(if quick { 14 } else { 28 })
+        .spacing(if quick { 8 } else { 12 })
+        .padding(if quick { 12 } else { 18 })
         .max_width(1440);
     container(frame)
         .center_x(Fill)

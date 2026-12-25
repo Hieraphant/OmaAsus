@@ -128,6 +128,71 @@ fn one_scan_per_interval_even_with_both_windows_and_all_detail_groups() {
 }
 
 #[test]
+fn dashboards_project_the_same_samples_without_advancing_either_clock() {
+    let mut engine = Engine::default();
+    let now = Instant::now();
+    let scan = collect(&mut engine, now);
+    for quick in [false, true, false, true] {
+        let keys: BTreeSet<_> = engine
+            .store
+            .sections(Page::Dashboard, quick)
+            .into_iter()
+            .flat_map(|s| s.keys)
+            .collect();
+        for key in [
+            "system.helper",
+            "igpu.status",
+            "rx.status",
+            "cpu.tctl",
+            "igpu.edge",
+            "rx.edge",
+            "cpu.load",
+            "cpu.fastest",
+            "rx.busy",
+            "rx.sclk",
+            CPU_FAN,
+            GPU_FAN,
+            "apu.core.value",
+            "cpu.package",
+            "apu.skin_apu.value",
+            "apu.apu.value",
+            "apu.skin_dgpu.value",
+            "rx.power",
+            "apu.stapm.limit",
+            "apu.fast.value",
+        ] {
+            assert!(keys.contains(key), "missing {key}");
+        }
+        assert_eq!(keys.contains("keyboard.brightness"), quick);
+        assert_eq!(keys.contains("keyboard.max_brightness"), quick);
+        assert!(keys.iter().any(|k| k.starts_with("aux.")));
+    }
+    assert_eq!(scan.calls("/proc/stat"), 1);
+    assert_eq!(scan.calls("/ryzenadj.txt"), 1);
+    let reading = |key: &str| engine.store.reading(key, now, both()).unwrap().field;
+    assert_ne!(reading("cpu.package").source, reading("rx.power").source);
+    // Both values come from a single RyzenAdj report, in distinct rows.
+    assert_eq!(
+        reading("apu.apu.value").source,
+        reading("apu.fast.value").source
+    );
+    assert_eq!(reading("apu.apu.value").label, "PPT VALUE APU");
+    assert_eq!(reading("apu.fast.value").label, "PPT VALUE FAST");
+    assert_eq!(reading("apu.apu.value").numeric(), Some(10.618));
+    assert_eq!(reading("apu.fast.value").numeric(), Some(13.4));
+    for key in [
+        "apu.fast.value",
+        "cpu.tctl",
+        "rx.edge",
+        "igpu.edge",
+        "cpu.load",
+        "rx.busy",
+    ] {
+        assert_eq!(engine.store.trace(key).unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn missing_firmware_recovers_on_next_platform_poll_while_apu_is_busy() {
     let now = Instant::now();
     let mut engine = Engine::default();
