@@ -53,6 +53,23 @@ pub fn split(label: impl Into<String>, value: impl Into<String>) -> Tile {
     .align_y(Center)
     .into()
 }
+pub fn explain(v: &View<'_>, key: &str, value: Tile) -> Tile {
+    use iced::widget::tooltip;
+    if let Some(reason) = v.problem(key) {
+        tooltip(
+            value,
+            container(note(reason)).max_width(260),
+            tooltip::Position::Top,
+        )
+        .snap_within_viewport(true)
+        .padding(8)
+        .style(|_| box_style(PANEL, LINE))
+        .into()
+    } else {
+        value
+    }
+}
+
 pub struct View<'a> {
     pub store: &'a Arc<Store>,
     pub now: Instant,
@@ -66,6 +83,57 @@ pub struct View<'a> {
 impl View<'_> {
     pub fn reading(&self, key: &str) -> Option<Reading<'_>> {
         self.store.reading(key, self.now, self.demand)
+    }
+    pub fn problem(&self, key: &str) -> Option<String> {
+        self.reading(key).and_then(|r| crate::readings::problem(&r))
+    }
+
+    /// Saved overrides live on the active profile even while Settings is
+    /// inspecting a different one. Do not discard drafts when removing one.
+    pub fn saved_controls(&self, prefix: &str) -> Option<Tile> {
+        use crate::model::Manage;
+        let profile = self.session.profiles.current();
+        let undo = profile.cleared_in(prefix);
+        let mut entries = profile
+            .saved
+            .iter()
+            .filter_map(|(key, value)| {
+                let label = key.strip_prefix(prefix)?;
+                Some(
+                    row![
+                        text(format!("{label}   ·   {value}"))
+                            .size(12)
+                            .color(WHITE)
+                            .width(Fill),
+                        btn(
+                            "Clear",
+                            false,
+                            Some(Message::Manage(Manage::ClearActive(key.clone())))
+                        ),
+                    ]
+                    .align_y(Center)
+                    .spacing(6),
+                )
+            })
+            .peekable();
+        if !undo && entries.peek().is_none() {
+            return None;
+        }
+        let title = row![tag("Saved in active profile"), space::horizontal()]
+            .align_y(Center)
+            .extend(undo.then(|| {
+                btn(
+                    "Undo clear",
+                    false,
+                    Some(Message::Manage(Manage::UndoActive)),
+                )
+            }));
+        Some(
+            column![title]
+                .extend(entries.map(Tile::from))
+                .spacing(5)
+                .into(),
+        )
     }
     pub fn number(&self, key: &str) -> Option<f64> {
         self.reading(key).filter(|r| !r.stale)?.field.numeric()
@@ -150,7 +218,9 @@ pub fn content(
     ]
     .align_y(Center)
     .spacing(7);
-    line = line.push(note(format!("Helper · {}", v.value("system.helper"))));
+    if !quick {
+        line = line.push(note(format!("Helper · {}", v.value("system.helper"))));
+    }
     line = line.push(btn("Sources", false, Some(Message::Sources(surface))));
     let body = column![
         line,
@@ -169,9 +239,6 @@ pub fn content(
     let mut info = column![].spacing(4);
     if !session.notice.is_empty() {
         info = info.push(note(&session.notice));
-    }
-    if let Some(error) = &session.error {
-        info = info.push(caption(error).color(AMBER));
     }
     body.push(info)
         .push(match page {

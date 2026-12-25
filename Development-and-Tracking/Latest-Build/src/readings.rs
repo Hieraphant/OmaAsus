@@ -32,8 +32,20 @@ fn device_label(key: &str, value: f64) -> Option<&'static str> {
 
 pub(crate) fn display(key: &str, reading: &Reading<'_>) -> (String, Color) {
     let field = reading.field;
-    if reading.stale && field.value.is_ok() {
-        return ("Stale".into(), AMBER);
+    if reading.sleeping {
+        return ("Sleeping".into(), MUTED);
+    }
+    let firmware = matches!(key, "asus.gpu_mode" | "asus.sag" | "asus.panel_od");
+    if reading.stale {
+        return (
+            if firmware {
+                "Unknown · stale"
+            } else {
+                "Stale"
+            }
+            .into(),
+            AMBER,
+        );
     }
     match &field.value {
         Ok(Value::Number(n)) if *n == 0.0 && matches!(key, CPU_FAN | GPU_FAN) => {
@@ -50,16 +62,29 @@ pub(crate) fn display(key: &str, reading: &Reading<'_>) -> (String, Color) {
             (label, MINT)
         }
         Ok(Value::Text(s)) => (s.clone(), WHITE),
-        Err(_) if matches!(key, "asus.gpu_mode" | "asus.sag" | "asus.panel_od") => {
-            ("Unknown".into(), AMBER)
-        }
-        Err(_)
-            if reading.stale && (matches!(key, CPU_FAN | GPU_FAN) || key.starts_with("apu.")) =>
-        {
-            ("Unavailable · stale".into(), AMBER)
-        }
+        Err(_) if firmware => ("Unknown".into(), AMBER),
         Err(_) => ("Unavailable".into(), MUTED),
     }
+}
+
+/// Compact explanation for device pages. Sources retains the complete error.
+pub(crate) fn problem(reading: &Reading<'_>) -> Option<String> {
+    if reading.sleeping {
+        return None;
+    }
+    let reason = match &reading.field.value {
+        Err(reason) => reason.as_str(),
+        Ok(_) if reading.stale => "Refresh overdue",
+        Ok(_) => return None,
+    };
+    let mut text: String = reason.chars().take(80).collect();
+    if text.len() < reason.len() {
+        text.push('…');
+    }
+    if let Some(age) = reading.last_good_age {
+        text.push_str(&format!(" · Last good {:.1} s ago", age.as_secs_f32()));
+    }
+    Some(text)
 }
 
 struct View<'a> {
@@ -142,8 +167,8 @@ impl View<'_> {
                     "Unknown"
                 };
                 result = result.push(text(label).size(13).color(AMBER));
-                if let Some(Err(reason)) = reading.as_ref().map(|r| &r.field.value) {
-                    result = result.push(caption(reason.clone()));
+                if let Some(reason) = reading.as_ref().and_then(problem) {
+                    result = result.push(caption(reason));
                 }
             }
         }
@@ -263,13 +288,13 @@ impl View<'_> {
                 content = content.push(text(reason.clone()).size(11).color(MUTED));
             }
         }
-        if reading.stale {
-            if let Some(age) = reading.last_good_age {
-                content = content.push(caption(format!(
-                    "Last good sample  {:.1} s ago",
-                    age.as_secs_f32()
-                )));
-            }
+        if (reading.stale || field.value.is_err())
+            && let Some(age) = reading.last_good_age
+        {
+            content = content.push(caption(format!(
+                "Last good sample  {:.1} s ago",
+                age.as_secs_f32()
+            )));
         }
         if self.sources {
             content = content.push(caption(format!(
@@ -346,20 +371,22 @@ pub fn content(
         .align_y(Center)
     ]
     .spacing(7);
-    let status = store
-        .reading("system.helper", now, demand)
-        .map(|r| display("system.helper", &r).0)
-        .unwrap_or_else(|| "Checking".into());
-    top = top.push(
-        row![
-            text(format!("App profile · {}", session.profiles.current().name))
-                .size(12)
-                .color(MINT),
-            space::horizontal(),
-            text(format!("Helper · {status}")).size(12).color(MUTED)
-        ]
-        .align_y(Center),
-    );
+    let mut profile = row![
+        text(format!("App profile · {}", session.profiles.current().name))
+            .size(12)
+            .color(MINT)
+    ]
+    .align_y(Center);
+    if !quick {
+        let status = store
+            .reading("system.helper", now, demand)
+            .map(|r| display("system.helper", &r).0)
+            .unwrap_or_else(|| "Checking".into());
+        profile = profile
+            .push(space::horizontal())
+            .push(text(format!("Helper · {status}")).size(12).color(MUTED));
+    }
+    top = top.push(profile);
     let mut summary = format!(
         "{} · {} Hz · Sample {}",
         session.telemetry.mode().label(),
@@ -452,6 +479,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn errors_keep_their_age_but_sleeping_and_stopped_are_separate() {
+        use std::time::Duration;
+        let mut field = crate::telemetry::Field {
+            label: "test".into(),
+            unit: "MHz".into(),
+            source: "fixture".into(),
+            value: Err("Missing input".into()),
+        };
+        let mut reading = Reading {
+            field: &field,
+            age: Duration::ZERO,
+            stale: true,
+            sleeping: false,
+            last_good_age: Some(Duration::from_millis(500)),
+        };
+        for key in ["rx.sclk", CPU_FAN, "apu.fast.value", "keyboard.brightness"] {
+            assert_eq!(display(key, &reading).0, "Stale");
+        }
+        assert_eq!(
+            problem(&reading).as_deref(),
+            Some("Missing input · Last good 0.5 s ago")
+        );
+        reading.stale = false;
+        assert_eq!(display("rx.sclk", &reading).0, "Unavailable");
+        assert!(problem(&reading).unwrap().contains("Last good"));
+        reading.sleeping = true;
+        assert_eq!(display("rx.sclk", &reading).0, "Sleeping");
+        assert!(problem(&reading).is_none());
+        field.value = Ok(Value::Number(0.));
+        let zero = Reading {
+            field: &field,
+            age: Duration::ZERO,
+            stale: false,
+            sleeping: false,
+            last_good_age: Some(Duration::ZERO),
+        };
+        assert_eq!(display(CPU_FAN, &zero).0, "Stopped · 0 rpm");
+        assert!(problem(&zero).is_none());
+    }
+
+    #[test]
     fn unavailable_firmware_is_distinct_from_off_or_an_ordinary_failed_sensor() {
         let field = crate::telemetry::Field {
             label: "test".into(),
@@ -463,6 +531,7 @@ mod tests {
             field: &field,
             age: std::time::Duration::ZERO,
             stale: false,
+            sleeping: false,
             last_good_age: None,
         };
         for key in ["asus.gpu_mode", "asus.sag", "asus.panel_od"] {

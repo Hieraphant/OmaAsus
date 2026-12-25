@@ -121,6 +121,41 @@ impl Curve {
     }
 }
 
+// Preserve an invalid record for inspection and explicit removal. Neither
+// the active firmware curve nor Auto is a substitute for a broken profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SavedFan {
+    Unset,
+    Invalid,
+    Auto,
+    Custom(Curve),
+}
+
+impl SavedFan {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "" => Self::Unset,
+            "Auto" => Self::Auto,
+            _ => Curve::parse(raw).map_or(Self::Invalid, Self::Custom),
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unset => "Unset",
+            Self::Invalid => "Invalid",
+            Self::Auto => "Auto",
+            Self::Custom(_) => "Custom",
+        }
+    }
+    fn preview(self) -> Option<(u8, Option<Curve>)> {
+        match self {
+            Self::Unset | Self::Invalid => None,
+            Self::Auto => Some((2, None)),
+            Self::Custom(curve) => Some((1, Some(curve))),
+        }
+    }
+}
+
 fn pwm(duty: u8) -> u8 {
     ((u16::from(duty) * 255 + 50) / 100) as u8
 }
@@ -165,7 +200,7 @@ impl Fan {
                 background: LINE.into(),
                 border: Border::default().rounded(4),
             });
-        column![
+        let mut gauge = column![
             row![
                 text(self.label).size(13).color(WHITE),
                 space::horizontal(),
@@ -175,8 +210,11 @@ impl Fan {
             .align_y(Center),
             meter
         ]
-        .spacing(6)
-        .into()
+        .spacing(6);
+        if let Some(reason) = v.problem(self.rpm) {
+            gauge = gauge.push(note(reason));
+        }
+        gauge.into()
     }
 }
 
@@ -198,11 +236,7 @@ fn speed(rpm: Option<f64>, stale: bool, peak: Option<f64>) -> (String, f32) {
 fn side(v: &View<'_>, selected: usize) -> Tile {
     let mut targets = Row::new().spacing(6);
     for (i, fan) in FANS.into_iter().enumerate() {
-        let label = match v.saved(fan.key) {
-            "" => "Unset",
-            "Auto" => "Auto",
-            _ => "Custom",
-        };
+        let label = SavedFan::parse(v.saved(fan.key)).label();
         targets = targets.push(
             button(column![text(fan.label).size(14), text(label).size(12)].spacing(2))
                 .width(Fill)
@@ -216,6 +250,11 @@ fn side(v: &View<'_>, selected: usize) -> Tile {
             .peak(fan.rpm)
             .map_or_else(|| "—".to_string(), |n| format!("{n:.0}"))
     };
+    let peaks = note(format!(
+        "Peak RPM   ·   CPU {}   /   GPU {}",
+        peak(FANS[0]),
+        peak(FANS[1])
+    ));
     if v.quick || v.width < 780. {
         let meters: Tile = if v.width >= 385. {
             row![FANS[0].gauge(v), FANS[1].gauge(v)].spacing(13).into()
@@ -228,6 +267,7 @@ fn side(v: &View<'_>, selected: usize) -> Tile {
             column![
                 targets,
                 meters,
+                peaks,
                 note(format!(
                     "ASUS · {}   /   CPU {}   /   GPU {}",
                     v.value("fan.table"),
@@ -244,11 +284,7 @@ fn side(v: &View<'_>, selected: usize) -> Tile {
             tag("Live readings"),
             FANS[0].gauge(v),
             FANS[1].gauge(v),
-            note(format!(
-                "Peak RPM   ·   CPU {}   /   GPU {}",
-                peak(FANS[0]),
-                peak(FANS[1])
-            ))
+            peaks
         ]
         .spacing(11),
     );
@@ -274,8 +310,12 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
     let fan = FANS[selected];
     let local = v.saved(fan.key);
     let prior = v.previous(fan.key);
-    let saved = Curve::parse(local);
-    let auto = local == "Auto";
+    let record = SavedFan::parse(local);
+    let saved = match record {
+        SavedFan::Custom(points) => Some(points),
+        _ => None,
+    };
+    let auto = record == SavedFan::Auto;
     let firmware = Curve::firmware(v, fan);
     let curve = saved
         .or_else(|| if auto { Curve::parse(prior) } else { None })
@@ -297,6 +337,14 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
         controls = controls.push(btn("Clear", false, Some(fan.save(""))));
     }
     let mut body = column![controls].spacing(12);
+    if record == SavedFan::Invalid {
+        body = body.push(
+            caption(
+                "Invalid saved curve. Clear it or choose a replacement. PWM preview unavailable.",
+            )
+            .color(AMBER),
+        );
+    }
     if auto {
         body = body.push(note(
             "Auto uses firmware control. Choose Custom or a preset to edit points.",
@@ -342,10 +390,9 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
             .push(btn("Undo", false, undo)),
     );
 
-    if !local.is_empty() {
+    if let Some((mode, curve)) = record.preview() {
         let key = "Fan PWM preview";
         let open = v.expanded(key);
-        let mode = if auto { 2 } else { 1 };
         let mut packet = column![
             row![
                 btn(
@@ -360,7 +407,7 @@ fn editor_panel(v: &View<'_>, selected: usize) -> Tile {
         ]
         .spacing(7);
         if open {
-            packet = packet.push(if let Some(curve) = saved {
+            packet = packet.push(if let Some(curve) = curve {
                 column![
                     tag("Temperature (°C) / PWM (0–255)"),
                     caption(curve.packet()).color(WHITE)
@@ -424,6 +471,28 @@ mod tests {
         let mut invalid = PRESETS[2].1;
         invalid.0[1] = invalid.0[0];
         assert_eq!(Curve::parse(&invalid.saved()), None);
+    }
+    #[test]
+    fn saved_state_and_pwm_preview_always_agree() {
+        let good = PRESETS[0].1;
+        let mut reversed = good;
+        reversed.0.swap(2, 3);
+        for raw in [
+            "Custom · corrupt",
+            "auto",
+            "Custom · 12°C 18%",
+            &reversed.saved(),
+        ] {
+            let saved = SavedFan::parse(raw);
+            assert_eq!(saved.label(), "Invalid");
+            assert_eq!(saved.preview(), None);
+        }
+        assert_eq!(SavedFan::parse("").preview(), None);
+        assert_eq!(SavedFan::parse("Auto").preview(), Some((2, None)));
+        assert_eq!(
+            SavedFan::parse(&good.saved()).preview(),
+            Some((1, Some(good)))
+        );
     }
     #[test]
     fn rpm_is_scaled_per_fan_and_failures_cannot_be_mistaken_for_zero() {

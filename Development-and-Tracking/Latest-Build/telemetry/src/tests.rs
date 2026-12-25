@@ -61,6 +61,92 @@ fn age_failures_and_observed_peaks_do_not_fabricate_readings() {
 }
 
 #[test]
+fn first_absence_one_miss_persistent_loss_and_recovery_are_distinct() {
+    let now = Instant::now();
+    let tick = demand().period();
+    let mut store = Store::default();
+    let scan = |sequence: u32, source: Scan| {
+        let mut fields = Batch::default();
+        gpu::sample(&source, &mut fields);
+        Frame {
+            group: Group::Native,
+            at: now + tick * sequence,
+            sequence: sequence.into(),
+            fields,
+        }
+    };
+    let no_clock = || {
+        Scan::fixture(&[
+            (&format!("{DGPU}/power/runtime_status"), "active"),
+            (&format!("{DGPU}/hwmon/hwmon4/name"), "amdgpu"),
+            (&format!("{DGPU}/hwmon/hwmon4/freq1_label"), "sclk"),
+        ])
+    };
+    store.apply(scan(1, no_clock()));
+    let absent = store.reading("rx.sclk", now + tick * 10, demand()).unwrap();
+    assert!(!absent.stale && !absent.sleeping && absent.last_good_age.is_none());
+    store.apply(scan(2, Scan::new(&Mode::Simulation, 2)));
+    for sequence in [3, 4] {
+        store.apply(scan(sequence, no_clock()));
+        for _ in 0..3 {
+            let reading = store
+                .reading("rx.sclk", now + tick * sequence, demand())
+                .unwrap();
+            assert_eq!(reading.stale, sequence == 3);
+            assert!(!reading.sleeping);
+            assert_eq!(reading.last_good_age, Some(tick * (sequence - 2)));
+            assert!(reading.field.value.is_err());
+        }
+    }
+    store.apply(scan(5, Scan::new(&Mode::Simulation, 5)));
+    let restored = store.reading("rx.sclk", now + tick * 5, demand()).unwrap();
+    assert!(!restored.stale && !restored.sleeping);
+    assert_eq!(restored.field.numeric(), Some(800.));
+    assert_eq!(restored.last_good_age, Some(Duration::ZERO));
+}
+
+#[test]
+fn missing_input_is_stale_but_loss_of_the_labeled_provider_is_offline() {
+    let now = Instant::now();
+    let tick = demand().period();
+    let root = "/sys/devices/platform/asus-nb-wmi/hwmon/hwmon2";
+    let mut store = Store::default();
+    for sequence in 1u32..=5 {
+        let mut files = vec![
+            (format!("{root}/fan2_label"), "gpu_fan"),
+            (format!("{root}/fan2_input"), "0"),
+        ];
+        if sequence != 4 {
+            files.push((format!("{root}/fan1_label"), "cpu_fan"));
+        }
+        if sequence != 2 {
+            files.push((format!("{root}/fan1_input"), "2900"));
+        }
+        let fixture: Vec<_> = files.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let scan = Scan::fixture(&fixture);
+        let mut fields = Batch::default();
+        asus::fans(&scan, &mut fields);
+        let at = now + tick * sequence;
+        store.apply(Frame {
+            group: Group::Native,
+            sequence: sequence.into(),
+            at,
+            fields,
+        });
+        let cpu = store.reading(CPU_FAN, at, demand()).unwrap();
+        let gpu = store.reading(GPU_FAN, at, demand()).unwrap();
+        assert_eq!(gpu.field.numeric(), Some(0.));
+        assert!(!gpu.stale);
+        assert_eq!(cpu.stale, sequence == 2);
+        assert_eq!(cpu.field.numeric().is_some(), matches!(sequence, 1 | 3 | 5));
+        if sequence == 4 {
+            assert_eq!(cpu.last_good_age, Some(tick));
+            assert_eq!(scan.calls(&format!("{root}/fan1_input")), 0);
+        }
+    }
+}
+
+#[test]
 fn late_frames_do_not_duplicate_or_rewind_history() {
     let mut store = Store::default();
     let now = Instant::now();
@@ -126,6 +212,17 @@ fn suspension_invalidates_only_the_affected_device_until_a_fresh_detail_sample()
             at: now,
             fields,
         });
+        let mode = store.reading("rx.mode", now, demand()).unwrap();
+        assert_eq!(mode.sleeping, status == "suspended");
+        assert!(!mode.stale);
+        assert!(!store.reading("rx.status", now, demand()).unwrap().sleeping);
+        assert!(!store.reading("igpu.mode", now, demand()).unwrap().sleeping);
+        assert!(
+            !store
+                .reading("rx.mode", now + demand().period() * 3, demand())
+                .unwrap()
+                .sleeping
+        );
         assert!(
             store
                 .reading("rx.mode", now, demand())

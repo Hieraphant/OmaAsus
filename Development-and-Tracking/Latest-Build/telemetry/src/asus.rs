@@ -122,6 +122,12 @@ fn smart_access_graphics(scan: &Scan) -> Result<String, String> {
 
 // ASUS exposes the tachometers and the firmware tables on separate hwmon
 // children. Resolve each channel by evidence in this scan, never by enumeration.
+pub(super) fn unresolved_fan_source(source: &str) -> bool {
+    // Diagnostics retain the search pattern only when provider selection
+    // failed. An individual input failure keeps the resolved hwmon path.
+    source.starts_with(HWMON_PATTERN)
+}
+
 fn provider(scan: &Scan, matches: impl Fn(&str) -> bool) -> Result<String, String> {
     let mut matches = scan
         .list(HWMON)?

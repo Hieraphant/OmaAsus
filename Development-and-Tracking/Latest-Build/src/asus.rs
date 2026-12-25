@@ -202,6 +202,15 @@ fn platform(v: &View<'_>, compact: bool) -> Tile {
             .align_y(Center),
         );
     }
+    for (key, label) in [
+        ("asus.gpu_mode", "GPU mode"),
+        ("asus.sag", "Smart Access Graphics"),
+        ("asus.panel_od", "Panel Overdrive"),
+    ] {
+        if let Some(reason) = v.problem(key) {
+            body = body.push(note(format!("{label} · {reason}")));
+        }
+    }
     card(body)
 }
 
@@ -240,29 +249,31 @@ impl Setting {
             .copied()
             .find(|&(code, _)| number == f64::from(code))
     }
-    fn choice(self, v: &View<'_>) -> Option<(u8, &'static str)> {
-        let draft = v.draft(self.key);
-        if draft.is_empty() {
-            return self.confirmed(v);
-        }
+    fn selection(self, draft: &str) -> Option<(u8, &'static str)> {
         self.options
             .iter()
             .copied()
             .find(|&(_, name)| name == draft)
     }
-    fn controls(self, v: &View<'_>) -> Tile {
-        let selected = self.choice(v);
+
+    fn supported(self, value: u8, max: Option<f64>) -> bool {
+        self.key != BRIGHTNESS.key
+            || max.is_some_and(|n| n.is_finite() && n.fract() == 0. && f64::from(value) <= n)
+    }
+
+    fn controls(self, v: &View<'_>, max: Option<f64>) -> Tile {
+        let selected = self
+            .selection(v.draft(self.key))
+            .or_else(|| self.confirmed(v));
         let live = self
             .confirmed(v)
             .map_or_else(|| v.value(self.reading), |(_, s)| s.to_owned());
         let mut options = Row::new().spacing(4);
         for &(value, name) in self.options {
-            let supported = self.key != BRIGHTNESS.key
-                || v.number("keyboard.max_brightness")
-                    .is_none_or(|max| f64::from(value) <= max);
+            let supported = self.supported(value, max);
             options = options.push(btn(
                 name,
-                selected == Some((value, name)),
+                supported && selected == Some((value, name)),
                 supported.then(|| Message::Edit(self.key.into(), name.into())),
             ));
         }
@@ -290,65 +301,115 @@ fn animation(effect: Option<u8>, speed: Option<u8>) -> String {
     }
 }
 
+// Live values may complete a temporary animation preview, never a profile edit.
+// Validate the draft on every redraw in case the reported maximum changed.
+fn requests(drafts: [&str; 3], max: Option<f64>) -> Vec<(String, String)> {
+    LIGHTING
+        .into_iter()
+        .zip(drafts)
+        .filter_map(|(setting, draft)| {
+            let (code, name) = setting.selection(draft)?;
+            setting
+                .supported(code, max)
+                .then(|| (setting.key.to_owned(), name.to_owned()))
+        })
+        .collect()
+}
+
 fn keyboard(v: &View<'_>, compact: bool) -> Tile {
     let mut controls = Column::new().spacing(12);
-    let mut saved = Vec::new();
-    let mut selected = Vec::new();
+    let max = v.number("keyboard.max_brightness");
+    let drafts = LIGHTING.map(|setting| v.draft(setting.key));
+    let selected = requests(drafts, max);
+    let blocked = !drafts[0].is_empty() && !selected.iter().any(|(k, _)| k == BRIGHTNESS.key);
     for setting in LIGHTING {
-        controls = controls.push(setting.controls(v));
-        if let Some((_, name)) = setting.choice(v) {
-            selected.push((setting.key.to_owned(), name.to_owned()));
+        controls = controls.push(setting.controls(v, max));
+        if setting.key == BRIGHTNESS.key && (blocked || max.is_none()) {
+            let why = if let Some(n) = max {
+                format!(
+                    "Draft brightness exceeds the current maximum of {n}. Choose another level."
+                )
+            } else {
+                format!(
+                    "Maximum brightness · {}. Brightness edits paused.",
+                    v.value("keyboard.max_brightness")
+                )
+            };
+            controls = controls.push(caption(why).color(AMBER));
+            if let Some(reason) = v.problem("keyboard.max_brightness") {
+                controls = controls.push(note(reason));
+            }
         }
-        if !v.saved(setting.key).is_empty() {
-            saved.push(format!("{} · {}", setting.label, v.saved(setting.key)));
+        // Effect and speed share a firmware packet. Report a shared failure once.
+        if let Some(reason) = v.problem(setting.reading)
+            && (setting.key != SPEED.key
+                || v.problem(EFFECT.reading).as_deref() != Some(reason.as_str()))
+        {
+            controls = controls.push(note(reason));
         }
     }
     controls = controls.push(
         row![
             btn(
-                "Save to profile",
+                if blocked && !selected.is_empty() {
+                    "Save animation only"
+                } else {
+                    "Save to profile"
+                },
                 false,
                 (!selected.is_empty()).then_some(Message::SaveKeyboard(selected))
             ),
             btn(
                 "Clear draft",
                 false,
-                Some(Message::ClearGroup("Keyboard · "))
+                drafts
+                    .iter()
+                    .any(|s| !s.is_empty())
+                    .then_some(Message::ClearGroup("Keyboard · "))
             )
         ]
-        .spacing(6),
+        .spacing(6)
+        .wrap(),
     );
-    let [brightness, effect, speed] = LIGHTING.map(|setting| setting.choice(v).map(|pair| pair.0));
+    let controls = controls.extend(v.saved_controls("Keyboard · "));
+    let mut details = column![tag("Request preview")].spacing(8);
+    if drafts.iter().all(|s| s.is_empty()) {
+        details = details.push(note("Choose a setting to preview its request."));
+    }
+    if blocked {
+        details = details.push(caption(format!("Brightness · {} skipped", drafts[0])).color(AMBER));
+    } else if let Some((level, _)) = BRIGHTNESS.selection(drafts[0]) {
+        details = details.push(caption(format!("brightness     {level}")).color(WHITE));
+        if level == 0 {
+            details = details.push(note("Backlight off. Effect and speed stay selected."));
+        }
+    }
+    if !drafts[1].is_empty() || !drafts[2].is_empty() {
+        let choice = |setting: Setting| {
+            setting
+                .selection(v.draft(setting.key))
+                .or_else(|| setting.confirmed(v))
+                .map(|x| x.0)
+        };
+        let effect = choice(EFFECT);
+        let speed = choice(SPEED);
+        details = details.push(caption(animation(effect, speed)).color(WHITE));
+        if effect.is_some() && speed.is_some() {
+            details = details.push(note("Animation request · Temporary until reboot"));
+        }
+        if effect == Some(0) {
+            details = details.push(note("Effect off keeps the backlight steady."));
+        }
+    }
     let persistence = match v.number("keyboard.persistence") {
         Some(0.) => "Temporary".to_string(),
         Some(1.) => "Saved to firmware".to_string(),
         _ => v.value("keyboard.persistence"),
     };
-    let mut details = column![
-        tag("Request preview"),
-        caption(brightness.map_or_else(
-            || "Brightness unspecified".into(),
-            |n| format!("brightness     {n}")
-        ))
-        .color(WHITE),
-        caption(animation(effect, speed)).color(WHITE),
-    ]
-    .spacing(8);
-    if brightness == Some(0) {
-        details = details.push(note("Backlight off. Effect and speed stay selected."));
-    } else if effect == Some(0) {
-        details = details.push(note("Effect off keeps the backlight steady."));
-    }
     details = details
-        .push(note(format!("Firmware persistence · {persistence}")))
-        .push(tag(format!("Saved · {}", v.profile())))
-        .push(note(if saved.is_empty() {
-            "No keyboard settings saved.".to_owned()
-        } else {
-            saved.join("   /   ")
-        }))
+        .push(note(format!("Live firmware persistence · {persistence}")))
         .push(note(
-            "Selections stay local. Saving makes no hardware request.",
+            "Save stores only your edits in the local profile. Hardware stays unchanged.",
         ));
     let preview = container(details)
         .padding(12)
@@ -383,6 +444,28 @@ mod tests {
         assert!(steps[0].contains("dgpu_disable to 0"));
         assert!(steps[1].contains("Restart, then verify Ultimate (0, 0)"));
         assert!(transition(Hybrid, Hybrid).is_empty());
+    }
+    #[test]
+    fn save_includes_only_explicit_edits_and_obeys_current_maximum() {
+        assert!(requests(["", "", ""], Some(3.)).is_empty());
+        let high = ["High", "", ""];
+        assert_eq!(
+            requests(high, Some(3.)),
+            [(BRIGHTNESS.key.to_owned(), "High".to_owned())]
+        );
+        for maximum in [None, Some(2.), Some(f64::NAN)] {
+            assert!(requests(high, maximum).is_empty());
+            assert_eq!(
+                requests(["High", "", "Fast"], maximum),
+                [(SPEED.key.to_owned(), "Fast".to_owned())]
+            );
+        }
+        assert!(requests(["Off", "", ""], None).is_empty());
+        assert_eq!(requests(["Off", "Off", "Slow"], Some(2.)).len(), 3);
+        assert_eq!(
+            requests(["", "Strobing", ""], None),
+            [(EFFECT.key.to_owned(), "Strobing".to_owned())]
+        );
     }
     #[test]
     fn unknown_effect_or_speed_never_creates_a_packet() {

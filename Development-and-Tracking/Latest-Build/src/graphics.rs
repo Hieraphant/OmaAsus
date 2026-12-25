@@ -82,6 +82,13 @@ struct Limits(u64, u64);
 
 type Bounds = Result<Limits, &'static str>;
 
+fn rx_limits(label: Option<&str>, min: Option<f64>, max: Option<f64>) -> Bounds {
+    if label != Some("PPT") {
+        return Err("Unverified PPT channel. Raw cap readings are in Sources.");
+    }
+    limits(min, max)
+}
+
 fn limits(min: Option<f64>, max: Option<f64>) -> Bounds {
     let (Some(lo), Some(hi)) = (min, max) else {
         return Err("Both live limits are required.");
@@ -141,13 +148,19 @@ fn metric(label: &str, value: String, ink: Color) -> Tile {
 }
 
 fn activity(v: &View<'_>, gpu: Adapter) -> Tile {
-    row![
+    let values = row![
         metric("Busy", v.value(&gpu.key("busy")), gpu.accent()),
         metric("Edge", v.value(&gpu.key("edge")), gpu.accent()),
         metric("VRAM used", v.value(&gpu.key("vram_used")), WHITE),
     ]
-    .spacing(5)
-    .into()
+    .spacing(5);
+    let mut body = column![values].spacing(4);
+    for (key, name) in [("busy", "Load"), ("edge", "Edge"), ("vram_used", "VRAM")] {
+        if let Some(reason) = v.problem(&gpu.key(key)) {
+            body = body.push(note(format!("{name} · {reason}")));
+        }
+    }
+    body.into()
 }
 
 fn power(v: &View<'_>, bounds: Bounds) -> Tile {
@@ -166,7 +179,17 @@ fn power(v: &View<'_>, bounds: Bounds) -> Tile {
         Ok(b) => text(b.hint()).size(12).color(MUTED),
         Err(e) => text(e).size(12).color(AMBER),
     };
-    let pair = |label, key, ink| metric(label, watts(v, key), ink);
+    let verified = v.string("rx.power_label") == Some("PPT");
+    let reading = |key| {
+        if verified {
+            watts(v, key)
+        } else if v.reading(key).is_some_and(|r| r.stale) {
+            "Stale".to_owned()
+        } else {
+            "Unavailable".to_owned()
+        }
+    };
+    let pair = |label, key, ink| metric(label, reading(key), ink);
     let mut body = column![
         tag("RX power"),
         row![
@@ -185,6 +208,20 @@ fn power(v: &View<'_>, bounds: Bounds) -> Tile {
         hint
     ]
     .spacing(9);
+    if verified {
+        for (key, name) in [
+            ("rx.power", "Draw"),
+            ("rx.cap", "Cap"),
+            ("rx.cap_min", "Minimum"),
+            ("rx.cap_max", "Maximum"),
+        ] {
+            if let Some(reason) = v.problem(key) {
+                body = body.push(note(format!("{name} · {reason}")));
+            }
+        }
+    } else if let Some(reason) = v.problem("rx.power_label") {
+        body = body.push(note(reason));
+    }
     if !draft.is_empty() {
         body = body.push(btn(
             "Clear cap draft",
@@ -193,9 +230,10 @@ fn power(v: &View<'_>, bounds: Bounds) -> Tile {
         ));
     }
     if !v.quick || v.expanded("GPU details") {
-        body = body
-            .push(split("Default cap", watts(v, "rx.cap_default")))
-            .push(split("Sensor", v.value("rx.power_label")));
+        body = body.push(split("Default cap", reading("rx.cap_default")));
+    }
+    if !v.quick || v.expanded("GPU details") || !verified {
+        body = body.push(split("Sensor", v.value("rx.power_label")));
     }
     container(body)
         .width(Fill)
@@ -226,6 +264,9 @@ fn performance(v: &View<'_>, gpu: Adapter) -> Tile {
         choices.wrap(),
     ]
     .spacing(6);
+    if let Some(reason) = v.problem(&gpu.key("mode")) {
+        group = group.push(note(reason));
+    }
     if gpu == Radeon {
         group = group.push(note(
             "An override also affects shared fabric and SoC clocks.",
@@ -319,29 +360,57 @@ fn facts(v: &View<'_>, gpu: Adapter) -> Tile {
     facts.into()
 }
 
+fn age(label: &str, elapsed: Option<std::time::Duration>) -> String {
+    match elapsed {
+        Some(time) => format!("{label} · {:.1} s ago", time.as_secs_f32()),
+        None => format!("{label} · Pending"),
+    }
+}
+
 fn clocks(v: &View<'_>, gpu: Adapter, width: f32) -> Tile {
-    let sensor = |name, k| metric(name, v.value(&gpu.key(k)), WHITE);
-    let mut sensors = row![sensor("Core clock", "sclk")].spacing(6);
-    sensors = if gpu == Rx {
-        sensors
-            .push(sensor("VRAM clock", "mclk"))
-            .push(sensor("Core voltage", "vddgfx"))
-    } else {
-        sensors
-            .push(sensor("APU package", "power"))
-            .push(sensor("CPU / iGPU rail", "vddgfx"))
-            .push(sensor("SoC rail", "vddnb"))
+    let channels: &[(&str, &str)] = match gpu {
+        Rx => &[
+            ("sclk", "Core clock"),
+            ("mclk", "VRAM clock"),
+            ("vddgfx", "Core voltage"),
+        ],
+        Radeon => &[
+            ("sclk", "Core clock"),
+            ("power", "APU package"),
+            ("vddgfx", "CPU / iGPU rail"),
+            ("vddnb", "SoC rail"),
+        ],
     };
-    let mut body = column![
-        sensors,
-        row![tag("DPM states"), space::horizontal(), caption("* Active")].align_y(Center),
-    ]
-    .spacing(8);
+    let sensors = Row::new().spacing(6).extend(
+        channels
+            .iter()
+            .map(|&(key, name)| metric(name, v.value(&gpu.key(key)), WHITE)),
+    );
+    // Clock sensors use the fast runtime sample. All DPM tables, memory
+    // details and the mode are acquired in the separate Graphics frame.
+    let tables_age = age("Details", v.reading(&gpu.key("pp_dpm_sclk")).map(|r| r.age));
+    let mut body = column![sensors].spacing(8);
+    for &(key, name) in channels {
+        if let Some(reason) = v.problem(&gpu.key(key)) {
+            body = body.push(note(format!("{name} · {reason}")));
+        }
+    }
+    body = body.push(
+        row![
+            tag("DPM states"),
+            space::horizontal(),
+            caption(tables_age),
+            caption("* Active")
+        ]
+        .spacing(8)
+        .align_y(Center),
+    );
     let tables = ["sclk", "mclk", "socclk", "fclk", "dclk", "vclk"];
     for chunk in tables.chunks(if width >= 510. { 6 } else { 3 }) {
         let mut grid = Row::new().spacing(4);
         for clk in chunk {
-            let data = v.value(&gpu.key(&format!("pp_dpm_{clk}")));
+            let key = gpu.key(&format!("pp_dpm_{clk}"));
+            let data = v.value(&key);
             let mut table = column![caption(clk.to_uppercase()).color(WHITE)]
                 .spacing(3)
                 .width(Fill);
@@ -353,14 +422,18 @@ fn clocks(v: &View<'_>, gpu: Adapter, width: f32) -> Tile {
                     MUTED
                 }));
             }
-            grid = grid.push(table);
+            grid = grid.push(explain(v, &key, table.into()));
         }
         body = body.push(grid);
     }
     if gpu == Radeon {
-        body = body
-            .push(tag("Clock and voltage table"))
-            .push(caption(v.value("igpu.pp_od_clk_voltage")).color(WHITE));
+        body = body.push(tag("Clock and voltage table")).push(explain(
+            v,
+            "igpu.pp_od_clk_voltage",
+            caption(v.value("igpu.pp_od_clk_voltage"))
+                .color(WHITE)
+                .into(),
+        ));
     }
     body.into()
 }
@@ -420,39 +493,6 @@ fn controls(v: &View<'_>, gpu: Adapter, bounds: Bounds) -> Tile {
         .into()
 }
 
-fn saved(v: &View<'_>, gpu: Adapter, bounds: Bounds) -> Tile {
-    let mode = v.saved(&gpu.mode());
-    let cap = v.saved(&gpu.cap());
-    let mut entries = Vec::new();
-    if !mode.is_empty() {
-        entries.push(format!("Mode · {}", mode_label(mode)));
-    }
-    if !cap.is_empty() {
-        entries.push(format!("Cap · {cap} W"));
-    }
-    if entries.is_empty() {
-        entries.push("No saved requests".to_owned());
-    }
-    let mut status = column![note(format!(
-        "Saved in {}    {}",
-        v.profile(),
-        entries.join("    ")
-    ))]
-    .spacing(5);
-    if !cap.is_empty() && !bounds.is_ok_and(|b| b.accepts(cap)) {
-        let reason = match bounds {
-            Ok(b) => b.hint(),
-            Err(e) => e.into(),
-        };
-        status = status.push(
-            text(format!("Saved cap skipped. {reason}"))
-                .size(12)
-                .color(AMBER),
-        );
-    }
-    status.into()
-}
-
 fn panel(v: &View<'_>, gpu: Adapter) -> Tile {
     let status = gpu.key("status");
     let runtime = v.value(&status);
@@ -461,13 +501,14 @@ fn panel(v: &View<'_>, gpu: Adapter) -> Tile {
         "active" => "Active",
         other => other,
     };
-    let age = v
-        .reading(&status)
-        .map(|r| format!(" · {:.1} s ago", r.age.as_secs_f32()))
-        .unwrap_or_default();
+    let age = age("Runtime", v.reading(&status).map(|r| r.age));
     let available = gpu.active(v);
     let bounds = if gpu == Rx && available {
-        limits(v.number("rx.cap_min"), v.number("rx.cap_max"))
+        rx_limits(
+            v.string("rx.power_label"),
+            v.number("rx.cap_min"),
+            v.number("rx.cap_max"),
+        )
     } else {
         Err("Device unavailable.")
     };
@@ -476,14 +517,17 @@ fn panel(v: &View<'_>, gpu: Adapter) -> Tile {
         title = title.push(heading(gpu.title()));
     }
     title = title.push(caption(gpu.pci())).push(space::horizontal());
-    let inline = !v.quick && v.width >= 880.;
+    let inline = !v.quick && v.width >= 960.;
     if inline {
         title = title.push(controls(v, gpu, bounds));
     }
     title =
-        title.push(caption(format!("{state}{age}")).color(if available { MINT } else { AMBER }));
+        title.push(caption(format!("{state} · {age}")).color(if available { MINT } else { AMBER }));
     let mut body = column![title].spacing(12);
     if !available {
+        if let Some(reason) = v.problem(&status) {
+            body = body.push(note(reason));
+        }
         body = body.push(note(format!(
             "{} readings and new requests are paused.",
             gpu.title()
@@ -526,7 +570,15 @@ fn panel(v: &View<'_>, gpu: Adapter) -> Tile {
             body = body.push(clocks(v, gpu, v.width - 24.)).push(facts(v, gpu));
         }
     }
-    card(body.push(saved(v, gpu, bounds)))
+    let cap = v.saved(&gpu.cap());
+    if gpu == Rx && !cap.is_empty() && !bounds.is_ok_and(|b| b.accepts(cap)) {
+        let why = match bounds {
+            Ok(b) => b.hint(),
+            Err(reason) => reason.to_owned(),
+        };
+        body = body.push(caption(format!("Saved cap skipped. {why}")).color(AMBER));
+    }
+    card(body.extend(v.saved_controls(gpu.group())))
 }
 
 pub fn view(v: &View<'_>) -> Tile {
@@ -570,6 +622,37 @@ mod tests {
             assert!(b.accepts(good));
         }
         assert!(limits(Some(90.), Some(90.)).unwrap().accepts("90"));
+    }
+
+    #[test]
+    fn runtime_and_details_use_their_own_timestamps() {
+        use std::time::Duration;
+        assert_eq!(
+            age("Runtime", Some(Duration::from_millis(100))),
+            "Runtime · 0.1 s ago"
+        );
+        assert_eq!(
+            age("Details", Some(Duration::from_millis(2800))),
+            "Details · 2.8 s ago"
+        );
+        assert_eq!(age("Details", None), "Details · Pending");
+    }
+
+    #[test]
+    fn unverified_raw_limits_cannot_enable_cap_edits_or_prevent_mode_saving() {
+        for label in [None, Some("SoC"), Some("PPT + SoC")] {
+            let b = rx_limits(label, Some(93.5), Some(128.75));
+            assert!(b.is_err());
+            assert!(save_request(Rx, "", "110", b).is_none());
+            assert_eq!(
+                save_request(Rx, "high", "110", b),
+                Some(Message::SaveOne(Rx.mode(), "high".into()))
+            );
+        }
+        assert_eq!(
+            rx_limits(Some("PPT"), Some(93.5), Some(128.75)),
+            Ok(Limits(94, 128))
+        );
     }
 
     #[test]

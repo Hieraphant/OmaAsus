@@ -174,7 +174,7 @@ impl Dashboard<'_> {
         if let Err(reason) = &r.field.value {
             info.push_str(&format!("\n{reason}"));
         }
-        if r.stale
+        if (r.stale || r.field.value.is_err())
             && let Some(last) = r.last_good_age
         {
             info.push_str(&format!(
@@ -205,14 +205,14 @@ impl Dashboard<'_> {
         };
         let helper_ink = if helper == "Running" { MINT } else { MUTED };
         column![
-            row![
-                tag("Local profile"),
-                space::horizontal(),
-                text(format!("Helper · {helper}"))
-                    .size(12)
-                    .color(helper_ink)
-            ]
-            .align_y(Center),
+            row![tag("Local profile"), space::horizontal(),]
+                .extend((!self.quick).then(|| {
+                    text(format!("Helper · {helper}"))
+                        .size(12)
+                        .color(helper_ink)
+                        .into()
+                }))
+                .align_y(Center),
             iced::widget::Row::new()
                 .spacing(4)
                 .extend(
@@ -615,6 +615,7 @@ mod tests {
         Reading {
             field,
             stale,
+            sleeping: false,
             age: Duration::ZERO,
             last_good_age: None,
         }

@@ -7,7 +7,7 @@ use crate::{
 use iced::{
     Border, Center, Fill, Font,
     widget::{
-        Column, Row, column, container, progress_bar, row, slider, space, text, text_input, toggler,
+        Grid, Row, column, container, progress_bar, row, slider, space, text, text_input, toggler,
     },
 };
 
@@ -22,17 +22,13 @@ const CEILING: &str = "CPU · Frequency ceiling (MHz)";
 const MODE: &str = "RyzenAdj · Performance mode";
 
 fn grid(items: impl IntoIterator<Item = Tile>, columns: usize, gap: u32) -> Tile {
-    let mut items = items.into_iter().peekable();
-    let mut rows = Column::new().spacing(gap);
-    while items.peek().is_some() {
-        let mut line = Row::new().spacing(gap);
-        for _ in 0..columns {
-            let item = items.next().unwrap_or_else(|| space::horizontal().into());
-            line = line.push(container(item).width(Fill));
-        }
-        rows = rows.push(line);
-    }
-    rows.into()
+    // Keep one child per setting in stable source order. Nested rows would
+    // reuse the focused cell for a different input when the column count changes.
+    Grid::with_children(items)
+        .columns(columns)
+        .height(iced::Shrink)
+        .spacing(gap)
+        .into()
 }
 
 fn info(v: &View<'_>, label: &str, key: &str, unit: &str, places: usize) -> Tile {
@@ -44,12 +40,16 @@ fn info(v: &View<'_>, label: &str, key: &str, unit: &str, places: usize) -> Tile
         ),
         None => (12, MUTED, v.value(key)),
     };
-    column![
-        tag(label),
-        text(val).size(size).color(ink).font(Font::MONOSPACE)
-    ]
-    .spacing(4)
-    .into()
+    explain(
+        v,
+        key,
+        column![
+            tag(label),
+            text(val).size(size).color(ink).font(Font::MONOSPACE)
+        ]
+        .spacing(4)
+        .into(),
+    )
 }
 
 fn identity(v: &View<'_>, core: &str) -> Tile {
@@ -178,7 +178,10 @@ fn choice(v: &View<'_>, key: &str, current: &str, options: &[(&str, &str)], enab
         } else {
             raw == value
         };
-        let next = if raw == current {
+        // The live governor can already be Powersave while the saved one
+        // is Performance. Selecting it must allow an explicit replacement.
+        let saved = v.saved(key);
+        let next = if raw == current && (saved.is_empty() || saved == current) {
             ""
         } else if raw == "Custom" && value.starts_with(raw) {
             value
@@ -223,42 +226,102 @@ fn switch(v: &View<'_>, key: &'static str, name: &str, live: &str) -> Tile {
 fn range(min: Option<f64>, max: Option<f64>) -> Option<(u32, u32)> {
     // Never expand the hardware range when kHz are fractional in MHz.
     let (lo, hi) = (min?.ceil(), max?.floor());
-    (lo >= 0. && hi <= u32::MAX as f64 && lo < hi).then_some((lo as u32, hi as u32))
+    (lo > 0. && hi <= u32::MAX as f64 && lo < hi).then_some((lo as u32, hi as u32))
 }
 
-fn frequency(v: &View<'_>, key: &'static str, source: &str, bounds: Option<(u32, u32)>) -> Tile {
-    let draft = v.draft(key);
-    let current = v.number(source);
-    let mut field = column![split(
-        key.trim_start_matches(CPU).trim_end_matches(" (MHz)"),
-        v.value(source)
-    )]
-    .spacing(3);
-    if !draft.is_empty() {
-        field = field.push(caption(format!("Draft  {draft} MHz")).color(AMBER))
+fn frequency_error(
+    driver: [Option<f64>; 2],
+    live: [Option<f64>; 2],
+    draft: [&str; 2],
+    saved: [&str; 2],
+) -> Option<String> {
+    // Incomplete frequency samples never block independent governor, EPP,
+    // SMT or boost edits. A partial frequency edit still needs the other end.
+    if draft == ["", ""] {
+        return None;
     }
-    if let (Some((lo, hi)), Some(n)) = (bounds, current) {
-        let position = draft.parse().unwrap_or(n.round() as u32);
-        field
-            .push(
-                slider(lo..=hi, position, move |x| {
-                    Message::Edit(
-                        key.into(),
-                        if f64::from(x) == n {
-                            String::new()
-                        } else {
-                            x.to_string()
-                        },
-                    )
-                })
-                .height(16)
-                .style(crate::ui::rail),
-            )
-            .into()
-    } else {
-        field.push(note("Adjustment unavailable")).into()
+    let [Some(min), Some(max)] = driver else {
+        return Some("Driver frequency range unavailable.".into());
+    };
+    let Some((lo, hi)) = range(Some(min), Some(max)) else {
+        return Some("Driver frequency range unavailable.".into());
+    };
+    let [Some(floor), Some(ceiling)] = live else {
+        return Some("Both current frequency limits are required.".into());
+    };
+    let mut limits = [floor, ceiling];
+    for ((value, raw), old) in limits.iter_mut().zip(draft).zip(saved) {
+        if !raw.is_empty() {
+            let Some(n) = raw
+                .parse::<u32>()
+                .ok()
+                .filter(|n| raw.bytes().all(|b| b.is_ascii_digit()) && (lo..=hi).contains(n))
+            else {
+                return Some(format!("Enter whole MHz from {lo} to {hi}."));
+            };
+            *value = f64::from(n);
+        } else if !(min..=max).contains(value) {
+            // Compare a live kHz reading before rounding to whole MHz.
+            return Some("The other frequency limit is outside the driver range.".into());
+        } else if !old.is_empty() && !old.parse::<u32>().is_ok_and(|n| (lo..=hi).contains(&n)) {
+            return Some("Adjust or clear the saved limit outside the driver range.".into());
+        }
     }
+    let [low, high] = limits;
+    (low > high).then(|| format!("Floor {low} MHz exceeds ceiling {high} MHz."))
 }
+
+fn frequency(
+    key: &'static str,
+    live: String,
+    current: Option<f64>,
+    bounds: Option<(u32, u32)>,
+    draft: &str,
+) -> Tile {
+    let label = key.trim_start_matches(CPU).trim_end_matches(" (MHz)");
+    let (Some((lo, hi)), Some(n)) = (bounds, current) else {
+        let mut field = column![split(label, live), note("Adjustment unavailable")].spacing(3);
+        if !draft.is_empty() {
+            field = field.push(caption(format!("Draft  {draft} MHz")).color(AMBER));
+        }
+        return field.into();
+    };
+    let position = draft.parse().unwrap_or(n.round() as u32);
+    // Keep the slider in the same slot for the whole pointer gesture,
+    // including the first movement and crossing back through the live value.
+    column![
+        row![
+            note(label),
+            space::horizontal(),
+            caption(live),
+            text_input("Draft", draft)
+                .size(12)
+                .padding(4)
+                .width(68)
+                .style(crate::ui::field)
+                .on_input(move |s| Message::Edit(key.into(), s)),
+            note("MHz")
+        ]
+        .spacing(5)
+        .align_y(Center),
+        slider(lo..=hi, position, move |x| {
+            Message::Edit(
+                key.into(),
+                if f64::from(x) == n {
+                    String::new()
+                } else {
+                    x.to_string()
+                },
+            )
+        })
+        .height(16)
+        .style(crate::ui::rail)
+    ]
+    .spacing(3)
+    .into()
+}
+
+const DETAILS: &str = "Core readings and temperature history";
 
 fn controls(v: &View<'_>, core: &str, ids: &[u32], width: f32) -> Tile {
     let read = |key: &str| v.value(&format!("{core}.{key}"));
@@ -327,23 +390,24 @@ fn controls(v: &View<'_>, core: &str, ids: &[u32], width: f32) -> Tile {
         _ => v.value("cpu.smt"),
     };
     let num = |name: &str| v.number(&format!("{core}.{name}"));
-    let bounds = range(num("min_supported"), num("max_supported"));
-    let mut effective = |key: &str, source: &str| {
-        if v.draft(key).is_empty() {
-            return num(source);
-        }
-        let n = v.draft(key).parse::<u32>().ok()?;
-        if !bounds.is_some_and(|(lo, hi)| (lo..=hi).contains(&n)) || num(source).is_none() {
-            issue = Some("Check the current CPU frequency range.")
-        }
-        Some(f64::from(n))
-    };
-    if let (Some(lo), Some(hi)) = (effective(FLOOR, "min"), effective(CEILING, "max"))
-        && lo > hi
-    {
-        issue = Some("The floor must be at or below the ceiling.");
-    }
-    body = body
+    let driver = [num("min_supported"), num("max_supported")];
+    let bounds = range(driver[0], driver[1]);
+    let live = [num("min"), num("max")];
+    let issue = issue
+        .map(String::from)
+        .or_else(|| {
+            frequency_error(
+                driver,
+                live,
+                [v.draft(FLOOR), v.draft(CEILING)],
+                [v.saved(FLOOR), v.saved(CEILING)],
+            )
+        })
+        .or_else(|| v.session.profiles.current().cpu_conflict());
+    // EPP details change independently in either window. Keep the two
+    // frequency inputs at fixed sibling indices when those details change.
+    body = column![body]
+        .spacing(9)
         .push(grid(
             [
                 switch(v, BOOST, "Core boost", &boost),
@@ -352,30 +416,51 @@ fn controls(v: &View<'_>, core: &str, ids: &[u32], width: f32) -> Tile {
             2,
             8,
         ))
-        .push(frequency(v, CEILING, &format!("{core}.max"), bounds))
-        .push(frequency(v, FLOOR, &format!("{core}.min"), bounds))
-        .push(cores(v, ids, width));
-    if let Some(problem) = issue {
-        body = body.push(text(problem).size(12).color(AMBER));
+        .push(frequency(
+            CEILING,
+            read("max"),
+            live[1],
+            bounds,
+            v.draft(CEILING),
+        ))
+        .push(frequency(
+            FLOOR,
+            read("min"),
+            live[0],
+            bounds,
+            v.draft(FLOOR),
+        ));
+    if !v.quick {
+        body = body.push(cores(v, ids, width));
+    }
+    if let Some(problem) = issue.as_ref() {
+        body = body.push(text(problem.clone()).size(12).color(AMBER));
     }
     let changes = [GOV, EPP, BOOST, SMT, FLOOR, CEILING]
         .iter()
         .any(|key| !v.draft(key).is_empty());
-    card(
-        body.push(
-            row![
-                btn("Apply", false, None),
-                btn("Revert", false, changes.then_some(Message::ClearGroup(CPU))),
-                btn(
-                    "Save into active profile",
-                    false,
-                    (changes && issue.is_none()).then_some(Message::SaveGroup(CPU))
-                )
-            ]
-            .spacing(5)
-            .wrap(),
-        ),
-    )
+    body = body.push(
+        row![
+            btn("Apply", false, None),
+            btn("Revert", false, changes.then_some(Message::ClearGroup(CPU))),
+            btn(
+                "Save into active profile",
+                false,
+                (changes && issue.is_none()).then_some(Message::SaveGroup(CPU))
+            )
+        ]
+        .spacing(5)
+        .wrap(),
+    );
+    body = body.extend(v.saved_controls(CPU));
+    if v.quick {
+        let open = v.expanded(DETAILS);
+        body = body.push(btn(DETAILS, open, Some(Message::Fold(v.surface, DETAILS))));
+        if open {
+            body = body.push(cores(v, ids, width));
+        }
+    }
+    card(body)
 }
 
 // The eleven public report pairs share one naming convention. The two PM
@@ -414,7 +499,6 @@ impl Setting {
     fn tile(&self, v: &View<'_>) -> Tile {
         let key = self.key();
         let draft = v.draft(&key);
-        let saved = v.saved(&key);
         let error = native(draft, self.unit).err();
         let input = text_input("Unmanaged", draft)
             .size(12)
@@ -444,9 +528,6 @@ impl Setting {
         }
         if let Some(error) = error {
             block = block.push(text(error).color(AMBER).size(11));
-        }
-        if !saved.is_empty() {
-            block = block.push(caption(format!("Saved  {saved} {}", self.unit)).size(10));
         }
         container(block)
             .width(Fill)
@@ -522,15 +603,19 @@ fn readback(v: &View<'_>, key: &str, live: bool) -> Tile {
         Some(x) => (format!("{x:.3}"), ink),
         None => (v.value(key), if r.stale { AMBER } else { MUTED }),
     };
-    row![
-        caption(r.field.label.clone())
-            .size(10)
-            .color(if live { MINT } else { MUTED }),
-        space::horizontal(),
-        caption(val).size(10).color(color)
-    ]
-    .spacing(3)
-    .into()
+    explain(
+        v,
+        key,
+        row![
+            caption(r.field.label.clone())
+                .size(10)
+                .color(if live { MINT } else { MUTED }),
+            space::horizontal(),
+            caption(val).size(10).color(color)
+        ]
+        .spacing(3)
+        .into(),
+    )
 }
 
 fn apu(v: &View<'_>, width: f32) -> Tile {
@@ -570,7 +655,7 @@ fn apu(v: &View<'_>, width: f32) -> Tile {
             Some(edit(MODE, if name == mode { "" } else { name })),
         )
     };
-    let mut block = column![
+    let block = column![
         row![
             heading("APU telemetry"),
             space::horizontal(),
@@ -593,9 +678,6 @@ fn apu(v: &View<'_>, width: f32) -> Tile {
         .wrap()
     ]
     .spacing(11);
-    if !v.saved(MODE).is_empty() {
-        block = block.push(note(format!("Saved mode   ·   {}", v.saved(MODE))));
-    }
     card(block)
 }
 
@@ -617,6 +699,15 @@ fn power(v: &View<'_>, width: f32) -> Tile {
     ]
     .spacing(5)
     .wrap();
+    card(column![
+        row![heading("Power & thermals"),space::horizontal(),caption(v.profile())].align_y(Center),
+        actions,
+        note("Blank fields leave settings unchanged.   LIMIT = reported setting   ·   VALUE = live reading"),
+        power_grid(v,width),
+    ].extend(v.saved_controls(POWER)).spacing(9))
+}
+
+fn power_grid(v: &View<'_>, width: f32) -> Tile {
     let columns = if width >= 840. {
         5
     } else if width >= 508. {
@@ -626,12 +717,7 @@ fn power(v: &View<'_>, width: f32) -> Tile {
     } else {
         1
     };
-    card(column![
-        row![heading("Power & thermals"),space::horizontal(),caption(v.profile())].align_y(Center),
-        actions,
-        note("Blank fields leave settings unchanged.   LIMIT = reported setting   ·   VALUE = live reading"),
-        grid(SETTINGS.iter().map(|setting|setting.tile(v)),columns,5),
-    ].spacing(9))
+    grid(SETTINGS.iter().map(|setting| setting.tile(v)), columns, 5)
 }
 
 pub fn view(v: &View<'_>) -> Tile {
@@ -645,23 +731,25 @@ pub fn view(v: &View<'_>) -> Tile {
     };
     let right = if wide { v.width - left - 10. } else { v.width };
     let cpu = controls(v, &core, &ids, left - 24.);
-    let plot = card(
-        column![
-            row![
-                tag("Package temperature"),
-                space::horizontal(),
-                caption(format!("k10temp · Tctl   {}", v.value("cpu.tctl")))
+    let plot = (!v.quick || v.expanded(DETAILS)).then(|| {
+        card(
+            column![
+                row![
+                    tag("Package temperature"),
+                    space::horizontal(),
+                    caption(format!("k10temp · Tctl   {}", v.value("cpu.tctl")))
+                ]
+                .align_y(Center),
+                chart(
+                    v.store,
+                    &[("cpu.tctl", MINT)],
+                    Scale::Temperature,
+                    if v.quick { 72. } else { 110. }
+                )
             ]
-            .align_y(Center),
-            chart(
-                v.store,
-                &[("cpu.tctl", MINT)],
-                Scale::Temperature,
-                if v.quick { 72. } else { 110. }
-            )
-        ]
-        .spacing(6),
-    );
+            .spacing(6),
+        )
+    });
     let thermal = column![plot, apu(v, right - 24.), power(v, right - 24.)].spacing(10);
     let body: Tile = if wide {
         row![container(cpu).width(left), thermal].spacing(10).into()
@@ -678,9 +766,38 @@ mod tests {
     fn limits_follow_driver_and_never_round_outward() {
         assert_eq!(range(Some(400.5), Some(4830.9)), Some((401, 4830)));
         assert_eq!(range(None, Some(4830.)), None);
+        assert_eq!(range(Some(0.), Some(4830.)), None);
         assert_eq!(range(Some(4830.), Some(4830.)), None);
         assert_eq!(range(Some(4830.), Some(400.)), None);
     }
+    #[test]
+    fn check_live_frequency_limits_only_for_frequency_edits() {
+        let bounds = [Some(400.), Some(4750.)];
+        let live = bounds;
+        let empty = ["", ""];
+        let absent = [None, None];
+        let one = ["4200", ""];
+        let other = ["", "3000"];
+        let below = [Some(100.), live[1]];
+        let fractional = [Some(400.5), Some(4750.4)];
+        assert!(frequency_error(bounds, live, one, empty).is_none());
+        assert!(frequency_error(bounds, live, ["4200", "3000"], empty).is_some());
+        assert!(frequency_error(bounds, [None, live[1]], other, empty).is_some());
+        assert!(frequency_error(bounds, [live[0], None], one, empty).is_some());
+        assert!(frequency_error(absent, live, one, empty).is_some());
+        assert!(frequency_error(absent, [Some(4200.), Some(3000.)], empty, empty).is_none());
+        assert!(frequency_error(bounds, below, other, empty).is_some());
+        assert!(frequency_error(bounds, live, other, ["100", ""]).is_some());
+        assert!(frequency_error(fractional, fractional, other, empty).is_none());
+        assert!(frequency_error(fractional, fractional, one, empty).is_none());
+        for raw in ["-1", "0", "4751", "2.4", "abc", "+3000", "399"] {
+            assert!(
+                frequency_error(bounds, live, [raw, ""], empty).is_some(),
+                "{raw}"
+            );
+        }
+    }
+
     #[test]
     fn exact_requests_reserve_the_unset_sentinel() {
         assert_eq!(native(" ", "W"), Ok(None));
@@ -715,3 +832,6 @@ mod tests {
         assert_eq!(SETTINGS.iter().filter(|s| s.source.is_empty()).count(), 1);
     }
 }
+
+#[cfg(test)]
+mod interactions;

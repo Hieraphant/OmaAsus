@@ -1,7 +1,7 @@
 //! Local preferences, saved overrides and read-only installation inventory.
 use crate::{
     Page,
-    model::{BUILTINS, Manage, Preference},
+    model::{BUILTINS, Manage, Preference, Profile},
     panel::*,
 };
 use iced::{
@@ -64,6 +64,85 @@ pub fn chord(event: Event) -> Option<String> {
 fn manage(label: &str, op: Manage) -> Tile {
     btn(label, false, Some(Message::Manage(op)))
 }
+fn saved_settings(profile: &Profile, active: bool) -> Tile {
+    let mut body = column![].spacing(6);
+    if profile.saved.is_empty() {
+        return note("No saved overrides.");
+    }
+    for (key, value) in &profile.saved {
+        let clear = if active {
+            Manage::ClearActive(key.clone())
+        } else {
+            Manage::Clear(Some(key.clone()))
+        };
+        body = body.push(
+            row![
+                column![caption(key), text(value.clone()).size(13).color(WHITE)].width(Fill),
+                manage("Clear", clear)
+            ]
+            .align_y(Center)
+            .spacing(8),
+        );
+    }
+    body.into()
+}
+fn fold(v: &View<'_>, key: &'static str, hide: &str) -> Tile {
+    btn(
+        if v.expanded(key) { hide } else { key },
+        v.expanded(key),
+        Some(Message::Fold(v.surface, key)),
+    )
+}
+
+fn quick_profiles(v: &View<'_>) -> Tile {
+    let p = &v.session.profiles;
+    let active = p.current();
+    let mut current = Row::new().spacing(4);
+    let mut default = Row::new().spacing(4);
+    for (i, item) in p.list.iter().enumerate() {
+        current = current.push(btn(
+            &item.name,
+            i == p.active,
+            Some(Message::SelectProfile(item.name.clone())),
+        ));
+        default = default.push(btn(
+            &item.name,
+            i == p.fallback,
+            Some(Message::Manage(Manage::SetDefault(i))),
+        ));
+    }
+    let controls = row![
+        btn(
+            "Clear profile settings",
+            false,
+            (!active.saved.is_empty()).then_some(Message::Manage(Manage::ClearActiveAll))
+        ),
+        btn(
+            "Undo",
+            false,
+            active
+                .can_undo()
+                .then_some(Message::Manage(Manage::UndoActive))
+        )
+    ]
+    .spacing(5);
+    let mut body = column![
+        row![
+            tag("Active profile"),
+            space::horizontal(),
+            fold(v, "Manage profiles", "Compact view")
+        ]
+        .align_y(Center),
+        current.wrap(),
+        tag("Saved settings"),
+        saved_settings(active, true)
+    ]
+    .spacing(6);
+    if active.can_undo() || !active.saved.is_empty() {
+        body = body.push(controls);
+    }
+    card(body.push(tag("Default profile")).push(default.wrap()))
+}
 fn profiles(v: &View<'_>) -> Tile {
     let p = &v.session.profiles;
     let selected = &p.list[p.selected];
@@ -76,12 +155,13 @@ fn profiles(v: &View<'_>) -> Tile {
             Some(Message::Manage(Manage::Inspect(i))),
         ));
     }
-    let title = row![
-        heading("App profiles"),
-        space::horizontal(),
-        manage("+ New", Manage::New)
-    ]
-    .align_y(Center);
+    let mut title = row![heading("App profiles"), space::horizontal()]
+        .spacing(5)
+        .align_y(Center);
+    if v.quick {
+        title = title.push(fold(v, "Manage profiles", "Compact"));
+    }
+    title = title.push(manage("+ New", Manage::New));
     let mut body = column![
         title,
         note(format!(
@@ -110,19 +190,7 @@ fn profiles(v: &View<'_>) -> Tile {
         .align_y(Center)
     ]
     .spacing(8);
-    if selected.saved.is_empty() {
-        body = body.push(note("No overrides. Save requests from the device pages."));
-    }
-    for (key, value) in &selected.saved {
-        body = body.push(
-            row![
-                column![caption(key), text(value.clone()).size(13).color(WHITE)].width(Fill),
-                manage("Clear", Manage::Clear(Some(key.clone())))
-            ]
-            .align_y(Center)
-            .spacing(8),
-        );
-    }
+    body = body.push(saved_settings(selected, false));
     let mut tools = Row::new().spacing(5);
     if p.selected != p.active {
         tools = tools.push(btn(
@@ -228,44 +296,60 @@ fn quick(v: &View<'_>) -> Tile {
     for (i, label) in ["Left", "Top center", "Right"].iter().enumerate() {
         anchors = anchors.push(btn(*label, q.anchor == i, Some(Message::Adjust(Anchor(i)))))
     }
-    let mut body = column![
+    let title: Tile = if v.quick {
+        row![
+            tag("Window position"),
+            space::horizontal(),
+            fold(v, "Window size", "Hide size")
+        ]
+        .align_y(Center)
+        .into()
+    } else {
         row![
             heading("Quick mini window"),
             space::horizontal(),
             btn("Toggle Quick", false, Some(Message::ToggleQuick))
         ]
-        .align_y(Center),
-        anchors.wrap()
-    ]
-    .spacing(8);
-    for (label, value, low, high, step, unit, setting) in [
-        (
-            "Width",
-            q.width,
-            360,
-            640,
-            10,
-            "px",
-            Width as fn(u16) -> Preference,
-        ),
-        ("Max height", q.height, 390, 1600, 10, "px", Height),
-        ("Margin", q.margin, 0, 64, 2, "px", Margin),
-        ("Opacity", q.opacity, 50, 100, 1, "%", Opacity),
-    ] {
-        let show = if label == "Max height" && value == 390 {
-            "Screen".into()
-        } else {
-            format!("{value} {unit}")
-        };
-        body = body.push(split(label, show)).push(
-            slider(low..=high, value, move |x| Message::Adjust(setting(x)))
-                .step(step as u16)
-                .style(crate::ui::rail)
-                .height(15),
-        );
+        .align_y(Center)
+        .into()
+    };
+    let mut body = column![title, anchors.wrap()].spacing(8);
+    if !v.quick || v.expanded("Window size") {
+        for (label, value, low, high, step, unit, setting) in [
+            (
+                "Width",
+                q.width,
+                360,
+                640,
+                10,
+                "px",
+                Width as fn(u16) -> Preference,
+            ),
+            ("Max height", q.height, 390, 1600, 10, "px", Height),
+            ("Margin", q.margin, 0, 64, 2, "px", Margin),
+            ("Opacity", q.opacity, 50, 100, 1, "%", Opacity),
+        ] {
+            let show = if label == "Max height" && value == 390 {
+                "Screen".into()
+            } else {
+                format!("{value} {unit}")
+            };
+            body = body.push(split(label, show)).push(
+                slider(low..=high, value, move |x| Message::Adjust(setting(x)))
+                    .step(step as u16)
+                    .style(crate::ui::rail)
+                    .height(15),
+            );
+        }
+        body=body.push(note("Position and margins depend on the window manager. Opacity adjusts the Quick background."));
     }
-    body=body.push(note("Position and margins depend on the window manager. Opacity adjusts the Quick background.")).push(tag("Keyboard shortcut"));
-    if let Some(combo) = &v.session.recording {
+    body = body.push(tag("Keyboard shortcut"));
+    if v.session
+        .recording_surface
+        .is_some_and(|owner| owner != v.surface)
+    {
+        body = body.push(note("Recording a shortcut in the other window."));
+    } else if let Some(combo) = &v.session.recording {
         body = body
             .push(note(
                 "Press a combination with Ctrl, Alt or Super, or a function key. Esc cancels.",
@@ -298,7 +382,7 @@ fn quick(v: &View<'_>) -> Tile {
             ))
             .push(
                 row![
-                    btn("Record shortcut", false, Some(Message::Record)),
+                    btn("Record shortcut", false, Some(Message::Record(v.surface))),
                     btn(
                         "Clear",
                         false,
@@ -362,6 +446,28 @@ pub fn view(v: &View<'_>) -> Tile {
         split("Middle-click","Show main window"),
         split("Right-click","Profiles, windows and Quit")
     ].spacing(7));
+    if v.quick {
+        let profiles = if v.expanded("Manage profiles") {
+            card(column![profiles(v), apply()].spacing(9))
+        } else {
+            quick_profiles(v)
+        };
+        let mut rates = Row::new().spacing(5);
+        for n in 1..=5 {
+            rates = rates.push(btn(&format!("{n} Hz"), n == hz, Some(Message::Rate(n))));
+        }
+        let mut body = column![
+            profiles,
+            card(column![tag("Sensor sampling"), rates.wrap()].spacing(6)),
+            quick(v),
+            fold(v, "Desktop details", "Hide desktop details")
+        ]
+        .spacing(8);
+        if v.expanded("Desktop details") {
+            body = body.push(helper(v)).push(tray).push(inventory(v));
+        }
+        return body.into();
+    }
     let cadence=card(column![
         heading("Shared telemetry"),
         split("Sensor sampling",format!("{hz} Hz · {} ms",1000/hz as u16)),

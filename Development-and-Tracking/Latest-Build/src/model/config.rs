@@ -224,18 +224,23 @@ impl Session {
         }
     }
 
-    pub fn persist(&mut self) {
+    pub(super) fn write_preferences(&self) -> Result<(), String> {
         let Some(path) = self.path.as_deref() else {
-            return;
+            return Ok(());
         };
-        match replace(path, &encode(self)) {
+        replace(path, &encode(self))
+            .map_err(|err| format!("Could not save {}. {err}", path.display()))
+    }
+
+    pub fn persist(&mut self) {
+        if self.path.is_none() {
+            return;
+        }
+        match self.write_preferences() {
             Ok(()) => self.error = None,
             Err(err) => {
                 self.notice.clear();
-                self.error = Some(format!(
-                    "Could not save {}. {err}. Changes stay in this session.",
-                    path.display()
-                ));
+                self.error = Some(format!("{err}. Changes stay in this session."));
             }
         }
     }
@@ -244,7 +249,172 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Manage;
     use std::os::unix::fs::PermissionsExt;
+
+    /// Use an explicit disposable XDG root. Never change the process environment
+    /// or touch the user's real preferences, including in parallel runs.
+    fn isolated(label: &str, run: impl FnOnce(&mut Session, &Path)) {
+        let dir = env::temp_dir().join(format!(
+            "fa617nt-{label}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let file = location(Some(dir.clone()), None).unwrap();
+        let mut session = Session::default();
+        session.restore_from(file.clone());
+        assert!(session.error.is_none());
+        run(&mut session, &file);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn case_collisions_do_not_break_creation_duplication_or_future_saves() {
+        isolated("generated-names", |s, file| {
+            s.manage(Manage::New);
+            s.manage(Manage::Name("NEW PROFILE".into()));
+            s.manage(Manage::Rename);
+            s.manage(Manage::New);
+            assert_eq!(s.profiles.editing, "New profile 2");
+            s.manage(Manage::Duplicate);
+            s.manage(Manage::Name("PROFILE COPY".into()));
+            s.manage(Manage::Rename);
+            s.manage(Manage::Duplicate);
+            assert_eq!(s.profiles.editing, "Profile copy 2");
+            s.manage(Manage::Name("new PROFILE".into()));
+            s.manage(Manage::Rename);
+            assert!(s.notice.contains("unique"));
+            assert_eq!(s.profiles.list[s.profiles.selected].name, "Profile copy 2");
+            s.select_profile("Profile copy 2");
+            s.hz = 5;
+            s.persist();
+            assert!(s.error.is_none());
+            let mut after = Session::default();
+            after.restore_from(file.to_owned());
+            assert!(after.error.is_none());
+            assert_eq!(after.profiles.menu(), s.profiles.menu());
+            assert_eq!(after.profiles.current().name, "Profile copy 2");
+            assert_eq!(after.hz, 5);
+        });
+    }
+
+    #[test]
+    fn partial_lighting_save_preserves_unknown_rgb_and_profile_scope() {
+        isolated("partial-keyboard", |s, file| {
+            const EFFECT: &str = "Keyboard · Effect";
+            const SPEED: &str = "Keyboard · Speed";
+            const LEVEL: &str = "Keyboard · Brightness";
+            s.save_keyboard(vec![
+                (EFFECT.into(), "Strobing".into()),
+                (SPEED.into(), "Fast".into()),
+            ]);
+            s.save_keyboard(vec![(LEVEL.into(), "High".into())]);
+            let mut after = Session::default();
+            after.restore_from(file.to_owned());
+            let saved = &after.profiles.current().saved;
+            assert_eq!(saved.len(), 3);
+            assert_eq!(saved[LEVEL], "High");
+            assert_eq!(saved[EFFECT], "Strobing");
+            assert_eq!(saved[SPEED], "Fast");
+            after.manage(Manage::Inspect(0));
+            after.edit(LEVEL.into(), "Low".into());
+            after.manage(Manage::SetDefault(2));
+            after.manage(Manage::ClearActive(SPEED.into()));
+            assert!(!after.profiles.current().saved.contains_key(SPEED));
+            after.manage(Manage::UndoActive);
+            assert_eq!(after.profiles.current().saved[SPEED], "Fast");
+            after.manage(Manage::ClearActiveAll);
+            assert!(after.profiles.current().saved.is_empty());
+            assert_eq!(after.profiles.current().draft[LEVEL], "Low");
+            assert!(after.profiles.list[0].saved.is_empty());
+            assert_eq!(after.profiles.selected, 0);
+            assert_eq!(after.profiles.active, 1);
+            assert_eq!(after.profiles.fallback, 2);
+        });
+    }
+
+    #[test]
+    fn later_brightness_save_cannot_reinstate_a_cleared_effect() {
+        isolated("cleared-keyboard", |s, file| {
+            let effect = "Keyboard · Effect";
+            let level = "Keyboard · Brightness";
+            s.edit(effect.into(), "Strobing".into());
+            s.edit(level.into(), "High".into());
+            // The brightness maximum was unreadable, so only RGB was submitted.
+            s.save_keyboard(vec![(effect.into(), "Strobing".into())]);
+            assert_eq!(s.profiles.current().draft[level], "High");
+            s.manage(Manage::ClearActive(effect.into()));
+            let pending = s.profiles.current().draft.clone();
+            assert!(!pending.contains_key(effect));
+            s.save_keyboard(pending.into_iter().collect());
+            let mut after = Session::default();
+            after.restore_from(file.to_owned());
+            assert_eq!(after.profiles.current().saved[level], "High");
+            assert!(!after.profiles.current().saved.contains_key(effect));
+        });
+    }
+    #[test]
+    fn invalid_cpu_merges_leave_the_saved_profile_and_draft_intact() {
+        isolated("cpu-merge", |s, file| {
+            const CPU: &str = "CPU · ";
+            const LO: &str = "CPU · Frequency floor (MHz)";
+            const HI: &str = "CPU · Frequency ceiling (MHz)";
+            const GOV: &str = "CPU · Governor";
+            const EPP: &str = "CPU · EPP";
+            s.edit(LO.into(), "4200".into());
+            s.edit(GOV.into(), "performance".into());
+            s.save_group(CPU);
+            let initial = fs::read(file).unwrap();
+            s.reset_group(CPU, false);
+            s.edit(HI.into(), "3000".into());
+            s.save_group(CPU);
+            assert!(s.notice.contains("4200") && s.notice.contains("3000"));
+            assert_eq!(s.profiles.current().draft[HI], "3000");
+            assert!(!s.profiles.current().saved.contains_key(HI));
+            assert_eq!(fs::read(file).unwrap(), initial);
+            s.reset_group(CPU, false);
+            s.edit(EPP.into(), "power".into());
+            s.save_group(CPU);
+            assert!(s.notice.contains("Powersave"));
+            assert_eq!(fs::read(file).unwrap(), initial);
+            s.edit(GOV.into(), "powersave".into());
+            s.edit(HI.into(), "4500".into());
+            s.save_group(CPU);
+            let (_, _, profiles) = read(file).unwrap().unwrap();
+            assert_eq!(profiles.current().saved[EPP], "power");
+            assert_eq!(profiles.current().saved[GOV], "powersave");
+            assert_eq!(profiles.current().saved[HI], "4500");
+            assert_eq!(profiles.current().saved[LO], "4200");
+        });
+    }
+
+    #[test]
+    fn failed_profile_save_rolls_back_and_recovers_after_file_repair() {
+        isolated("rollback", |s, file| {
+            let key = "CPU · Core boost";
+            s.edit(key.into(), "On".into());
+            s.save_group("CPU · ");
+            let previous = fs::read(file).unwrap();
+            fs::write(file, "corrupt").unwrap();
+            s.edit(key.into(), "Off".into());
+            s.save_group("CPU · ");
+            assert!(s.error.is_some() && s.notice.is_empty());
+            assert_eq!(s.profiles.current().saved[key], "On");
+            assert_eq!(s.profiles.current().draft[key], "Off");
+            s.manage(Manage::New);
+            s.select_profile("Performance");
+            assert_eq!(s.profiles.list.len(), 3);
+            assert_eq!(s.profiles.active, 1);
+            assert_eq!(fs::read_to_string(file).unwrap(), "corrupt");
+            fs::write(file, previous).unwrap();
+            s.save_group("CPU · ");
+            assert!(s.error.is_none());
+            let (_, _, profiles) = read(file).unwrap().unwrap();
+            assert_eq!(profiles.current().saved[key], "Off");
+            assert!(profiles.current().draft.is_empty());
+        });
+    }
 
     #[test]
     fn xdg_paths_must_be_absolute() {

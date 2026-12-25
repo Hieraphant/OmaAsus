@@ -214,7 +214,14 @@ pub struct Store {
     frames: BTreeMap<Group, Frame>,
     history: BTreeMap<&'static str, VecDeque<Point>>,
     peaks: BTreeMap<&'static str, f64>,
-    successes: BTreeMap<String, Instant>,
+    successes: BTreeMap<String, LastGood>,
+}
+
+#[derive(Clone, Copy)]
+struct LastGood {
+    at: Instant,
+    // Count completed refresh attempts, never repaints or changes to the rate.
+    misses: u8,
 }
 
 pub const CPU_FAN: &str = "fan.cpu.rpm";
@@ -233,6 +240,8 @@ pub struct Reading<'a> {
     pub field: &'a Field,
     pub age: Duration,
     pub stale: bool,
+    /// A fresh runtime report confirms the owning GPU is suspended.
+    pub sleeping: bool,
     pub last_good_age: Option<Duration>,
 }
 
@@ -258,6 +267,10 @@ impl Store {
                     for (key, field) in &mut detail.fields.0 {
                         if key.starts_with(&prefix) {
                             field.value = Err("GPU inactive or runtime unknown".into());
+                            if let Some(last) = self.successes.get_mut(key) {
+                                // These tables can no longer be used after wake.
+                                last.misses = 2;
+                            }
                         }
                     }
                 }
@@ -285,7 +298,21 @@ impl Store {
         }
         for (key, field) in &frame.fields.0 {
             if field.value.is_ok() {
-                self.successes.insert(key.clone(), frame.at);
+                self.successes.insert(
+                    key.clone(),
+                    LastGood {
+                        at: frame.at,
+                        misses: 0,
+                    },
+                );
+            } else if let Some(last) = self.successes.get_mut(key) {
+                // A missed input from an identified fan is transient. A scan
+                // without a unique provider has no valid channel to age.
+                if asus::unresolved_fan_source(&field.source) {
+                    last.misses = 2;
+                } else {
+                    last.misses = last.misses.saturating_add(1);
+                }
             }
         }
         self.frames.insert(group, frame);
@@ -301,7 +328,8 @@ impl Store {
             .filter(|(k, _)| {
                 k.starts_with("apu.") && (k.ends_with(".value") || k.ends_with(".limit"))
             })
-            .map(|(_, t)| *t)
+            .filter(|(_, last)| last.misses < 2)
+            .map(|(_, last)| last.at)
             .max()?;
         let age = now.saturating_duration_since(last);
         Some((
@@ -338,19 +366,43 @@ impl Store {
         self.frames.values().find_map(|frame| {
             let field = frame.fields.get(key)?;
             let age = now.saturating_duration_since(frame.at);
-            let last_good_age = self
-                .successes
-                .get(key)
-                .map(|t| now.saturating_duration_since(*t));
-            let stale = age > frame.group.interval(&demand).saturating_mul(2)
-                || (field.value.is_err() && last_good_age.is_some());
+            let last = self.successes.get(key);
+            let last_good_age = last.map(|sample| now.saturating_duration_since(sample.at));
+            let sleeping = self.gpu_sleeping(key, now, demand);
+            // Do not turn a first-time absence into a stale measurement just
+            // because time has elapsed. One miss after success is stale. Two
+            // consecutive failures mean unavailable until a new good sample.
+            let stale = !sleeping
+                && if field.value.is_ok() {
+                    age > frame.group.interval(&demand).saturating_mul(2)
+                } else {
+                    last.is_some_and(|sample| sample.misses == 1)
+                };
             Some(Reading {
                 field,
                 age,
                 stale,
+                sleeping,
                 last_good_age,
             })
         })
+    }
+
+    fn gpu_sleeping(&self, key: &str, now: Instant, demand: Demand) -> bool {
+        let status = match key.split_once('.') {
+            Some((_, "identity" | "status")) => return false,
+            Some(("rx", _)) => "rx.status",
+            Some(("igpu", _)) => "igpu.status",
+            _ => return false,
+        };
+        let Some(native) = self.frames.get(&Group::Native) else {
+            return false;
+        };
+        now.saturating_duration_since(native.at) <= demand.period().saturating_mul(2)
+            && matches!(
+                native.fields.get(status).map(|field| &field.value),
+                Some(Ok(Value::Text(state))) if state == "suspended"
+            )
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {

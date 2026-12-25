@@ -246,7 +246,8 @@ fn merging_and_resetting_local_edits_stays_with_the_requested_device() {
     let p = s.profiles.current();
     assert_eq!(p.draft["RyzenAdj · PPT fast (W)"], "30");
     assert_eq!(p.saved["CPU · SMT"], "Off");
-    assert!(!p.saved.contains_key("CPU · EPP"));
+    assert_eq!(p.saved["CPU · EPP"], "power");
+    assert!(!p.saved.contains_key("CPU · Governor"));
     assert_eq!(p.saved.len(), 3);
 }
 
@@ -285,4 +286,71 @@ fn gpu_preview_cancels_without_a_verified_start_pair() {
     send(&mut app, Message::Redraw);
     assert!(app.session.gpu_preview.is_none());
     assert!(app.session.profiles.current().saved.is_empty());
+}
+
+#[test]
+fn recording_is_owned_by_the_initiating_window() {
+    for owner in [Surface::Main, Surface::Quick] {
+        let mut app = running();
+        send(&mut app, Message::ToggleQuick);
+        let (other, other_id) = match owner {
+            Surface::Main => (Surface::Quick, app.quick.id.unwrap()),
+            Surface::Quick => (Surface::Main, app.main.id.unwrap()),
+        };
+        send(&mut app, Message::Navigate(owner, Page::Settings));
+        send(&mut app, Message::Record(owner));
+        send(&mut app, Message::Navigate(other, Page::Processor));
+        send(&mut app, Message::Sources(other));
+        send(&mut app, Message::Close(other_id));
+        assert_eq!(app.session.recording.as_deref(), Some(""));
+        assert_eq!(app.session.recording_surface, Some(owner));
+        send(&mut app, Message::Navigate(owner, Page::Dashboard));
+        assert!(app.session.recording.is_none() && app.session.recording_surface.is_none());
+    }
+}
+
+#[test]
+fn trayless_activation_restores_the_parked_window_and_ignores_its_old_events() {
+    let mut app = running();
+    send(&mut app, Message::TrayAvailable(false));
+    send(&mut app, Message::ToggleQuick);
+    let main = app.main.id.unwrap();
+    send(&mut app, Message::Close(main));
+    send(&mut app, Message::Navigate(Surface::Quick, Page::Cooling));
+    let old = app.quick.id.unwrap();
+    send(&mut app, Message::ToggleQuick);
+    assert!(app.quick.parked);
+    send(&mut app, Message::ToggleQuick);
+    let new = app.quick.id.unwrap();
+    assert_ne!(old, new);
+    send(&mut app, Message::Closed(old));
+    assert_eq!(app.quick.id, Some(new));
+    assert!(!app.quick.parked);
+    assert_eq!(app.quick.page, Page::Cooling);
+    send(&mut app, Message::ToggleQuick);
+    send(&mut app, Message::Focused(new));
+    assert!(!app.quick.parked);
+}
+
+#[test]
+fn compositor_activation_cancels_remap_and_ignored_activation_recovers_once() {
+    let mut app = running();
+    let main = app.main.id.unwrap();
+    send(&mut app, Message::Navigate(Surface::Main, Page::Graphics));
+    let check = Message::CheckActivation(main, Size::new(910., 550.), false);
+    send(&mut app, check.clone());
+    send(&mut app, Message::Focused(main));
+    assert!(app.activation.is_none());
+    send(&mut app, Message::Unfocused(main));
+    send(&mut app, check.clone());
+    app.activation.as_mut().unwrap().3 = std::time::Instant::now();
+    send(&mut app, Message::Redraw);
+    let new = app.main.id.unwrap();
+    assert_ne!(new, main);
+    send(&mut app, check);
+    send(&mut app, Message::Close(main));
+    send(&mut app, Message::Redraw);
+    assert_eq!(app.main.id, Some(new));
+    assert_eq!(app.main.page, Page::Graphics);
+    assert!(app.activation.is_none());
 }

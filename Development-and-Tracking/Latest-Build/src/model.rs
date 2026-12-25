@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 mod config;
 
 type Values = BTreeMap<String, String>;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Profile {
     pub name: String,
     pub saved: Values,
@@ -22,14 +22,47 @@ impl Profile {
         }
     }
     fn edit(&mut self, key: String, value: String) {
-        if key == "CPU · Governor" && value == "performance" {
-            self.draft.remove("CPU · EPP");
-        }
         if value.trim().is_empty() {
             self.draft.remove(&key);
         } else {
             self.draft.insert(key, value);
         }
+    }
+    /// Validate the proposed saved pairs independently of the live CPU limits.
+    /// An unrelated edit (e.g. SMT) must still work with an older, invalid pair.
+    pub fn cpu_conflict(&self) -> Option<String> {
+        const GOV: &str = "CPU · Governor";
+        const EPP: &str = "CPU · EPP";
+        const FLOOR: &str = "CPU · Frequency floor (MHz)";
+        const CEILING: &str = "CPU · Frequency ceiling (MHz)";
+        let pending = |key: &str| self.draft.contains_key(key);
+        let merged = |key: &str| {
+            self.draft
+                .get(key)
+                .or_else(|| self.saved.get(key))
+                .map(String::as_str)
+        };
+        if (pending(GOV) || pending(EPP))
+            && merged(GOV) == Some("performance")
+            && merged(EPP).is_some()
+        {
+            return Some("EPP requires Powersave. Select Powersave or clear the conflicting profile setting before saving.".into());
+        }
+        if pending(FLOOR) || pending(CEILING) {
+            let parse = |key| merged(key).map(|v| v.parse::<u32>().ok().filter(|n| *n > 0));
+            match (parse(FLOOR), parse(CEILING)) {
+                (Some(None), _) | (_, Some(None)) => {
+                    return Some("Frequency limits must be positive whole MHz. Check both saved and requested values.".into());
+                }
+                (Some(Some(lo)), Some(Some(hi))) if lo > hi => {
+                    return Some(format!(
+                        "Profile floor {lo} MHz exceeds ceiling {hi} MHz. Adjust or clear one of the limits."
+                    ));
+                }
+                _ => {}
+            }
+        }
+        None
     }
     fn save(&mut self, key: String, value: String) {
         self.undo = None;
@@ -42,19 +75,35 @@ impl Profile {
             self.saved.insert(key, value);
         }
     }
-    fn clear(&mut self, key: Option<String>) {
+    fn clear(&mut self, key: Option<String>) -> &'static str {
+        if self.saved.is_empty() || key.as_ref().is_some_and(|k| !self.saved.contains_key(k)) {
+            return "";
+        }
         self.undo = Some(self.saved.clone());
         if let Some(key) = key {
             self.saved.remove(&key);
         } else {
             self.saved.clear();
         }
+        "Saved settings cleared. Hardware and unsaved edits are unchanged."
+    }
+    fn undo_clear(&mut self) {
+        if let Some(old) = self.undo.take() {
+            self.saved = old;
+        }
+    }
+    pub fn cleared_in(&self, prefix: &str) -> bool {
+        self.undo.as_ref().is_some_and(|old| {
+            old.keys()
+                .any(|key| key.starts_with(prefix) && !self.saved.contains_key(key))
+        })
     }
     pub fn can_undo(&self) -> bool {
         self.undo.is_some()
     }
 }
 pub const BUILTINS: [&str; 3] = ["Power saver", "Balanced", "Performance"];
+#[derive(Clone)]
 pub struct Profiles {
     pub list: Vec<Profile>,
     pub active: usize,
@@ -85,9 +134,13 @@ pub enum Manage {
     Name(String),
     Rename,
     Default,
+    SetDefault(usize),
     Delete,
     Clear(Option<String>),
     Undo,
+    ClearActive(String),
+    ClearActiveAll,
+    UndoActive,
 }
 impl Profiles {
     pub fn current(&self) -> &Profile {
@@ -114,7 +167,15 @@ impl Profiles {
             self.editing = p.name.clone()
         }
     }
-    pub fn manage(&mut self, op: Manage) -> &'static str {
+    fn name_available(&self, name: &str, except: Option<usize>) -> bool {
+        valid_name(name)
+            && self
+                .list
+                .iter()
+                .enumerate()
+                .all(|(index, p)| Some(index) == except || !p.name.eq_ignore_ascii_case(name))
+    }
+    fn manage(&mut self, op: Manage) -> &'static str {
         use Manage::*;
         let i = self.selected;
         match op {
@@ -130,7 +191,7 @@ impl Profiles {
                 let base = if copy { "Profile copy" } else { "New profile" };
                 let mut name = String::from(base);
                 for n in 2.. {
-                    if self.list.iter().all(|p| p.name != name) {
+                    if self.name_available(&name, None) {
                         break;
                     }
                     name = format!("{base} {n}");
@@ -140,19 +201,18 @@ impl Profiles {
             }
             Rename => {
                 let name = self.editing.trim();
-                if !valid_name(name)
-                    || self
-                        .list
-                        .iter()
-                        .enumerate()
-                        .any(|(j, p)| j != i && p.name.eq_ignore_ascii_case(name))
-                {
+                if !self.name_available(name, Some(i)) {
                     return "Choose a unique name with 1–32 printable characters.";
                 }
                 self.list[i].name = name.to_owned();
                 self.inspect(i)
             }
             Default => self.fallback = i,
+            SetDefault(index) => {
+                if index < self.list.len() {
+                    self.fallback = index;
+                }
+            }
             Delete => {
                 if i < BUILTINS.len() || self.list.len() == 1 {
                     return "Built-in profiles are protected.";
@@ -170,15 +230,11 @@ impl Profiles {
                 }
                 self.inspect(self.active);
             }
-            Clear(key) => {
-                self.list[i].clear(key);
-                return "Saved settings cleared. Hardware and unsaved edits are unchanged.";
-            }
-            Undo => {
-                if let Some(old) = self.list[i].undo.take() {
-                    self.list[i].saved = old;
-                }
-            }
+            Clear(key) => return self.list[i].clear(key),
+            Undo => self.list[i].undo_clear(),
+            ClearActive(key) => return self.current_mut().clear(Some(key)),
+            ClearActiveAll => return self.current_mut().clear(None),
+            UndoActive => self.current_mut().undo_clear(),
         }
         ""
     }
@@ -259,6 +315,7 @@ pub struct Session {
     pub quick: Quick,
     pub gpu_preview: Option<(GpuMode, GpuMode)>,
     pub recording: Option<String>,
+    pub recording_surface: Option<crate::Surface>,
     pub notice: String,
     pub error: Option<String>,
     path: Option<PathBuf>,
@@ -272,6 +329,7 @@ impl Default for Session {
             quick: Quick::default(),
             gpu_preview: None,
             recording: None,
+            recording_surface: None,
             notice: String::new(),
             error: None,
             path: None,
@@ -279,6 +337,42 @@ impl Default for Session {
     }
 }
 impl Session {
+    /// Keep saved settings, previous values, Undo and the tray selection in sync
+    /// with the file. Failed saves retain pending drafts for a later retry.
+    fn commit_profiles(&mut self, change: impl FnOnce(&mut Profiles) -> String) {
+        let previous = self.path.as_ref().map(|_| self.profiles.clone());
+        self.notice = change(&mut self.profiles);
+        if let Some(previous) = previous {
+            match self.write_preferences() {
+                Ok(()) => self.error = None,
+                Err(err) => {
+                    self.profiles = previous;
+                    self.notice.clear();
+                    self.error = Some(format!("{err}. Profile change cancelled."));
+                }
+            }
+        }
+    }
+    pub fn manage(&mut self, op: Manage) {
+        if matches!(op, Manage::Inspect(_) | Manage::Name(_)) {
+            self.notice = self.profiles.manage(op).into();
+        } else {
+            self.commit_profiles(|profiles| profiles.manage(op).into());
+        }
+    }
+    pub fn select_profile(&mut self, name: &str) {
+        self.commit_profiles(|profiles| {
+            profiles.select(name);
+            "Local profile selected · Hardware unchanged".into()
+        });
+    }
+    fn update_active(&mut self, save: impl FnOnce(&mut Profile)) {
+        self.commit_profiles(|profiles| {
+            let p = profiles.current_mut();
+            save(p);
+            format!("Saved to {} · Hardware unchanged", p.name)
+        });
+    }
     pub fn edit(&mut self, key: String, value: String) {
         self.notice.clear();
         if !value.chars().any(char::is_control) {
@@ -286,38 +380,43 @@ impl Session {
         }
     }
     pub fn save_one(&mut self, key: String, value: String) {
-        let p = self.profiles.current_mut();
-        if !key.starts_with("Cooling · ") {
-            p.edit(key.clone(), value.clone());
-        }
-        p.save(key, value);
-        self.saved();
+        self.update_active(|p| {
+            if !key.starts_with("Cooling · ") {
+                p.edit(key.clone(), value.clone());
+            }
+            p.save(key, value);
+        });
     }
     pub fn save_keyboard(&mut self, entries: Vec<(String, String)>) {
-        let p = self.profiles.current_mut();
-        p.saved.retain(|key, _| !key.starts_with("Keyboard · "));
-        p.undo = None;
-        for (key, value) in entries {
-            p.save(key, value);
-        }
-        self.saved();
+        // The temporary firmware command is independent of these local
+        // overrides. Missing RGB readback must never clear a saved selection.
+        self.update_active(|p| {
+            for (key, value) in entries {
+                if key.starts_with("Keyboard · ") && !value.trim().is_empty() {
+                    // Consume only the submitted edits. Otherwise a later
+                    // brightness save can resurrect a cleared effect.
+                    if p.draft.get(&key) == Some(&value) {
+                        p.draft.remove(&key);
+                    }
+                    p.save(key, value);
+                }
+            }
+        });
     }
     pub fn save_group(&mut self, group: &str) {
-        let p = self.profiles.current_mut();
-        // Only explicitly requested values are merged. Removing a saved setting is a separate action.
-        for (key, value) in p.draft.clone() {
-            if key.starts_with(group) {
-                p.save(key, value);
-            }
-        }
         if group == "CPU · "
-            && p.saved
-                .get("CPU · Governor")
-                .is_some_and(|s| s == "performance")
+            && let Some(reason) = self.profiles.current().cpu_conflict()
         {
-            p.saved.remove("CPU · EPP");
+            self.notice = reason;
+            return;
         }
-        self.saved();
+        self.update_active(|p| {
+            for (key, value) in p.draft.clone() {
+                if key.starts_with(group) {
+                    p.save(key, value);
+                }
+            }
+        });
     }
     pub fn reset_group(&mut self, group: &str, load: bool) {
         self.notice.clear();
@@ -331,12 +430,5 @@ impl Session {
                     .map(|(k, v)| (k.clone(), v.clone())),
             );
         }
-    }
-    fn saved(&mut self) {
-        self.notice = format!(
-            "Saved to {} · Hardware unchanged",
-            self.profiles.current().name
-        );
-        self.persist();
     }
 }

@@ -221,26 +221,34 @@ impl<'a> Card<'a> {
             &format!("{root}/power1_label"),
             ppt.clone(),
         );
+        let verified = match &ppt {
+            Ok(label) if label == "PPT" => Ok(()),
+            Ok(other) => Err(format!("Expected PPT, found {other}")),
+            Err(e) => Err(format!("Cannot verify PPT · {e}")),
+        };
         let mut watts = |key: &str, name: &str, file: &str, raw: Result<u64, String>| {
+            let mut name = self.label(name);
+            if rx && verified.is_err() && key.starts_with("cap") {
+                name.push_str(" · raw, unverified");
+            }
             out.number(
                 &self.key(key),
-                &self.label(name),
+                &name,
                 &format!("{root}/{file}"),
                 "W",
                 raw.map(|v| v as f64 / UW_PER_W as f64),
             );
         };
         if rx {
+            // Keep acquisition independent of the label. An unidentified channel
+            // must never supply RX draw or an actionable cap range. Preserve the
+            // direct cap readings for diagnostics even if verification fails.
+            let average = read("power1_average");
             watts(
                 "power",
                 "Average draw",
                 "power1_average",
-                match &ppt {
-                    Ok(label) if !label.eq_ignore_ascii_case("ppt") => {
-                        Err(format!("Unexpected RX power channel {label}"))
-                    }
-                    _ => read("power1_average"),
-                },
+                verified.clone().and(average),
             );
             watts("cap", "Current cap", "power1_cap", read("power1_cap"));
             watts(
@@ -258,7 +266,9 @@ impl<'a> Card<'a> {
                 "rx.cap_range",
                 "RX 7700S · Whole watt range",
                 &format!("{root}/power1_cap_{{min,max}}"),
-                min.and_then(|lo| max.and_then(|hi| whole_watts(lo, hi))),
+                verified
+                    .and(min)
+                    .and_then(|lo| max.and_then(|hi| whole_watts(lo, hi))),
             );
         } else {
             let package = |file: &str| match &ppt {
@@ -414,6 +424,7 @@ mod tests {
             let out = capture(&[
                 ("rx/power/runtime_status", "active"),
                 ("rx/hwmon/hwmon7/name", "amdgpu"),
+                ("rx/hwmon/hwmon7/power1_label", "PPT"),
                 ("rx/hwmon/hwmon7/power1_cap_min", lo),
                 ("rx/hwmon/hwmon7/power1_cap_max", hi),
                 ("rx/hwmon/hwmon7/power1_cap", "105000000"),
@@ -427,6 +438,7 @@ mod tests {
         let out = capture(&[
             ("rx/power/runtime_status", "active"),
             ("rx/hwmon/hwmon4/name", "amdgpu"),
+            ("rx/hwmon/hwmon4/power1_label", "PPT"),
             ("rx/hwmon/hwmon4/power1_cap_default", "120000000"),
             ("rx/hwmon/hwmon4/power1_cap", "110000000"),
             ("rx/hwmon/hwmon4/power1_cap_min", "90000000"),
@@ -444,18 +456,34 @@ mod tests {
     }
 
     #[test]
-    fn contradictory_rx_sensor_label_only_invalidates_draw() {
-        let out = capture(&[
-            ("rx/power/runtime_status", "active"),
-            ("rx/hwmon/hwmon7/name", "amdgpu"),
-            ("rx/hwmon/hwmon7/power1_label", "SoC"),
-            ("rx/hwmon/hwmon7/power1_average", "10000000"),
-            ("rx/hwmon/hwmon7/power1_cap_min", "93000000"),
-            ("rx/hwmon/hwmon7/power1_cap_max", "123000000"),
-        ]);
-        assert!(out.get("rx.power").unwrap().value.is_err());
-        assert_eq!(out.get("rx.cap_min").unwrap().numeric(), Some(93.));
-        assert_eq!(out.get("rx.cap_max").unwrap().numeric(), Some(123.));
+    fn unidentified_power_preserves_direct_cap_reads_but_disables_draw_and_range() {
+        for label in [None, Some("SoC"), Some("PPT")] {
+            let root = format!("{DGPU}/hwmon/hwmon7");
+            let mut entries = vec![
+                (format!("{DGPU}/power/runtime_status"), "active"),
+                (format!("{root}/name"), "amdgpu"),
+                (format!("{root}/power1_average"), "10000000"),
+                (format!("{root}/power1_cap"), "111000000"),
+                (format!("{root}/power1_cap_min"), "93500000"),
+                (format!("{root}/power1_cap_max"), "128750000"),
+            ];
+            if let Some(label) = label {
+                entries.push((format!("{root}/power1_label"), label));
+            }
+            let files: Vec<_> = entries.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+            let scan = Scan::fixture(&files);
+            let mut out = Batch::default();
+            sample(&scan, &mut out);
+            for suffix in ["average", "cap", "cap_min", "cap_max", "label"] {
+                assert_eq!(scan.calls(&format!("{root}/power1_{suffix}")), 1);
+            }
+            assert_eq!(out.get("rx.cap").unwrap().numeric(), Some(111.));
+            assert_eq!(out.get("rx.cap_min").unwrap().numeric(), Some(93.5));
+            assert_eq!(out.get("rx.cap_max").unwrap().numeric(), Some(128.75));
+            let ok = label == Some("PPT");
+            assert_eq!(out.get("rx.power").unwrap().value.is_ok(), ok);
+            assert_eq!(out.get("rx.cap_range").unwrap().value.is_ok(), ok);
+        }
     }
 
     #[test]

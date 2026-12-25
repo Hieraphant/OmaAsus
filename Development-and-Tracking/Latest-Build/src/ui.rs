@@ -76,7 +76,7 @@ pub(crate) fn caption(value: impl Into<String>) -> iced::widget::Text<'static> {
         .color(MUTED)
 }
 
-fn header(quick: bool, tray_missing: bool) -> Element<'static, Message> {
+fn header(quick: bool, tray_missing: bool, helper: Option<String>) -> Element<'static, Message> {
     let mut bars = Row::new().spacing(3).align_y(iced::Bottom);
     for height in [13, 23, 18] {
         bars = bars.push(
@@ -85,9 +85,18 @@ fn header(quick: bool, tray_missing: bool) -> Element<'static, Message> {
     }
     let mut line = row![
         bars,
-        text("OmaAsus")
-            .size(if quick { 17 } else { 21 })
-            .color(WHITE)
+        column![
+            text("OmaAsus")
+                .size(if quick { 14 } else { 21 })
+                .color(WHITE)
+        ]
+        .extend(helper.map(|status| {
+            let ink = if status == "Running" { MINT } else { MUTED };
+            text(format!("Helper · {status}"))
+                .size(10)
+                .color(ink)
+                .into()
+        }))
     ]
     .spacing(if quick { 6 } else { 10 })
     .align_y(Center);
@@ -184,10 +193,29 @@ pub fn shell<'a>(
             .width(Fill)
             .into()
     });
-    let frame = column![header(quick, tray_missing), tabs(surface, page), workspace]
-        .spacing(if quick { 8 } else { 12 })
-        .padding(if quick { 12 } else { 18 })
-        .max_width(1440);
+    let helper = quick.then(|| {
+        let store = session.telemetry.snapshot();
+        store
+            .reading("system.helper", std::time::Instant::now(), demand)
+            .map(|r| crate::readings::display("system.helper", &r).0)
+            .unwrap_or_else(|| "Checking".to_string())
+    });
+    // Append the warning after the scrollable so that an error or recovery
+    // never changes the widget index of the active text inputs.
+    let warning = session.error.as_ref().map(|message| {
+        container(scrollable(text(message.clone()).size(12).color(AMBER).width(Fill)).spacing(5))
+            .max_height(46)
+            .width(Fill)
+    });
+    let frame = column![
+        header(quick, tray_missing, helper),
+        tabs(surface, page),
+        workspace
+    ]
+    .extend(warning.map(Element::from))
+    .spacing(if quick { 8 } else { 12 })
+    .padding(if quick { 12 } else { 18 })
+    .max_width(1440);
     container(frame)
         .center_x(Fill)
         .height(Fill)

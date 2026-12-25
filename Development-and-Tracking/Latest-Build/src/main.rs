@@ -132,8 +132,11 @@ enum Message {
     Adjust(Preference),
     Arrange,
     Placed(window::Id, Option<Size>, Size),
-    Key(iced::keyboard::Event),
-    Record,
+    Focused(window::Id),
+    Unfocused(window::Id),
+    CheckActivation(window::Id, Size, bool),
+    Key(window::Id, iced::keyboard::Event),
+    Record(Surface),
     AcceptKey,
     CancelKey,
     ClearKey,
@@ -142,6 +145,7 @@ enum Message {
 
 #[derive(Default)]
 struct Window {
+    parked: bool,
     id: Option<window::Id>,
     page: Page,
     sources: bool,
@@ -158,6 +162,8 @@ struct App {
     closing_quick: Option<window::Id>,
     session: Session,
     tray_online: Option<bool>,
+    main_focused: bool,
+    activation: Option<(window::Id, Size, bool, std::time::Instant)>,
 }
 
 impl App {
@@ -181,7 +187,14 @@ impl App {
             window::close_requests().map(Message::Close),
             window::close_events().map(Message::Closed),
             Subscription::run(tray::events),
-            iced::keyboard::listen().map(Message::Key),
+            iced::event::listen_with(|event, status, id| match event {
+                iced::Event::Keyboard(key) if status == iced::event::Status::Ignored => {
+                    Some(Message::Key(id, key))
+                }
+                iced::Event::Window(window::Event::Focused) => Some(Message::Focused(id)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::Unfocused(id)),
+                _ => None,
+            }),
         ])
     }
 
@@ -190,8 +203,30 @@ impl App {
             Surface::Main => &mut self.main,
             Surface::Quick => &mut self.quick,
         };
+        // Winit cannot unminimize a Wayland surface. Replace only the parked
+        // native window. Keep the page, drafts, folds, and single worker intact.
+        let parked = if std::mem::take(&mut target.parked) {
+            target.id.take()
+        } else {
+            None
+        };
         if let Some(id) = target.id {
-            return window::minimize(id, false).chain(window::gain_focus(id));
+            // On Wayland neither a minimization query nor an ordinary focus
+            // request is supported. Try compositor activation first. A single
+            // fallback is armed only by an explicit request to show Main.
+            if surface == Surface::Main && !self.main_focused {
+                return window::is_minimized(id).then(move |state| {
+                    if state.is_some() {
+                        return window::minimize(id, false).chain(window::gain_focus(id));
+                    }
+                    window::request_user_attention(id, Some(window::UserAttention::Informational))
+                        .chain(window::size(id).then(move |size| {
+                            window::is_maximized(id)
+                                .map(move |maximized| Message::CheckActivation(id, size, maximized))
+                        }))
+                });
+            }
+            return window::gain_focus(id);
         }
         let mut options = surface.settings();
         if surface == Surface::Quick {
@@ -204,10 +239,25 @@ impl App {
         }
         let (id, open) = window::open(options);
         target.id = Some(id);
-        if surface == Surface::Quick {
+        let open = if surface == Surface::Quick {
             open.map(|_| Message::Arrange)
         } else {
             open.discard()
+        };
+        if let Some(old) = parked {
+            if surface == Surface::Quick {
+                self.closing_quick = Some(old);
+            }
+            Task::batch([open, window::close(old)])
+        } else {
+            open
+        }
+    }
+
+    fn cancel_recording(&mut self, surface: Surface) {
+        if self.session.recording_surface == Some(surface) {
+            self.session.recording = None;
+            self.session.recording_surface = None;
         }
     }
 
@@ -216,12 +266,22 @@ impl App {
         if !quick && self.main.id != Some(id) {
             return Task::none();
         }
+        if !quick {
+            self.main_focused = false;
+            self.activation = None;
+        }
+        self.cancel_recording(if quick { Surface::Quick } else { Surface::Main });
         // A desktop without a tray needs a way back into the last window.
         let last = self.quick.id.is_none() || self.main.id.is_none();
-        if last && self.tray_online != Some(true) {
+        let park = last && self.tray_online != Some(true);
+        if quick {
+            self.quick.parked = park;
+        } else {
+            self.main.parked = park;
+        }
+        if park {
             return window::minimize(id, true);
         }
-        self.session.recording = None;
         if quick {
             self.closing_quick = self.quick.id.take();
         } else {
@@ -255,6 +315,20 @@ impl App {
                 return Task::batch([open, acquisition]);
             }
             Redraw => {
+                if let Some((id, size, maximized, deadline)) = self.activation
+                    && std::time::Instant::now() >= deadline
+                {
+                    self.activation = None;
+                    if !self.main_focused && self.main.id == Some(id) {
+                        let (new, open) = window::open(window::Settings {
+                            size,
+                            maximized,
+                            ..Surface::Main.settings()
+                        });
+                        self.main.id = Some(new);
+                        return Task::batch([open.discard(), window::close(id)]);
+                    }
+                }
                 if let Some((from, _)) = self.session.gpu_preview {
                     if self
                         .session
@@ -297,10 +371,9 @@ impl App {
                     self.quick.folds.remove("Confirm delete");
                 }
                 let save = !matches!(op, model::Manage::Inspect(_) | model::Manage::Name(_));
-                self.session.notice = self.session.profiles.manage(op).into();
+                self.session.manage(op);
                 if save {
                     tray::sync(&self.session.profiles);
-                    self.session.persist();
                 }
             }
             Adjust(setting) => {
@@ -328,23 +401,64 @@ impl App {
                 };
             }
             Placed(..) => {}
-            Record => self.session.recording = Some(String::new()),
-            CancelKey => self.session.recording = None,
+            CheckActivation(id, size, maximized) => {
+                if self.main.id == Some(id) && !self.main_focused && !self.main.parked {
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_millis(600);
+                    self.activation = Some((id, size, maximized, deadline));
+                }
+            }
+            Unfocused(id) => {
+                if self.main.id == Some(id) {
+                    self.main_focused = false;
+                }
+            }
+            Focused(id) => {
+                if self.main.id == Some(id) {
+                    self.main_focused = true;
+                    self.activation = None;
+                    self.main.parked = false;
+                }
+                if self.quick.id == Some(id) {
+                    self.quick.parked = false;
+                }
+            }
+            Record(surface) => {
+                self.session.recording_surface = Some(surface);
+                self.session.recording = Some(String::new());
+            }
+            CancelKey => {
+                self.session.recording_surface = None;
+                self.session.recording = None;
+            }
             ClearKey => {
+                self.session.recording_surface = None;
                 self.session.quick.shortcut.clear();
                 self.session.recording = None;
                 self.session.persist();
             }
             AcceptKey => {
+                self.session.recording_surface = None;
                 if let Some(combo) = self.session.recording.take().filter(|s| !s.is_empty()) {
                     self.session.quick.shortcut = combo;
                     self.session.persist();
                 }
             }
-            Key(event) => {
+            Key(id, event) => {
+                let owner = match self.session.recording_surface {
+                    Some(Surface::Main) => self.main.id,
+                    Some(Surface::Quick) => self.quick.id,
+                    None => Some(id),
+                };
+                if owner != Some(id) {
+                    return Task::none();
+                }
                 if let Some(combo) = settings::chord(event) {
                     if self.session.recording.is_some() {
-                        self.session.recording = if combo == "Escape" { None } else { Some(combo) };
+                        if combo == "Escape" {
+                            return self.handle(CancelKey);
+                        }
+                        self.session.recording = Some(combo);
                     } else if self.session.quick.shortcut == combo {
                         return self.handle(ToggleQuick);
                     }
@@ -363,7 +477,7 @@ impl App {
                     &mut self.main
                 };
                 window.sources = !window.sources;
-                self.session.recording = None;
+                self.cancel_recording(surface);
                 return surface.top();
             }
             Navigate(surface, page) => {
@@ -373,21 +487,27 @@ impl App {
                     &mut self.main
                 };
                 target.folds.remove("Confirm delete");
+                let leaving = target.page != page;
                 target.page = page;
                 target.sources = false;
-                self.session.recording = None;
+                if leaving {
+                    self.cancel_recording(surface);
+                }
                 self.session.notice.clear();
                 return surface.top();
             }
             ToggleQuick => {
                 return match self.quick.id {
-                    Some(id) => self.close(id),
-                    None => self.show(Surface::Quick),
+                    Some(id) if !self.quick.parked => self.close(id),
+                    _ => self.show(Surface::Quick),
                 };
             }
             ShowMain => return self.show(Surface::Main),
             ExpandQuick => {
                 if let Some(id) = self.quick.id {
+                    if self.main.page != self.quick.page || self.quick.sources {
+                        self.cancel_recording(Surface::Main);
+                    }
                     self.main.page = self.quick.page;
                     self.main.sources = self.quick.sources;
                     self.main.folds = self.quick.folds.clone();
@@ -410,10 +530,8 @@ impl App {
             SelectProfile(name) => {
                 self.main.folds.remove("Confirm delete");
                 self.quick.folds.remove("Confirm delete");
-                self.session.profiles.select(&name);
-                self.session.notice = "Local profile selected · Hardware unchanged".into();
+                self.session.select_profile(&name);
                 tray::sync(&self.session.profiles);
-                self.session.persist();
             }
             Quit => return iced::exit(),
         }
