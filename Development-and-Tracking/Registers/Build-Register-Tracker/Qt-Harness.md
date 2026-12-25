@@ -214,3 +214,129 @@ in the minimal guest. These checks cover the virtual session. A full Plasma
 panel, physical keyboard delivery, monitor scaling, blending and live
 FA617NT telemetry remain unverified. No host installation, hardware writes,
 privileged hardware operations or release promotion occurred.
+
+## QH-05 · Six pages and Quick · 2026-12-25
+
+**Complete for monitoring, local editing and virtual desktop verification.**
+The [Qt implementation](https://github.com/Hieraphant/OmaAsus/commit/fc83e75b7eae0cec35056b7e67bd1d4ae6c78d8e)
+is `fc83e75b7eae0cec35056b7e67bd1d4ae6c78d8e`. The release was built
+from tree `ea62b25c93cfea06fb8b9c7ff11135409278264c`. The follow-up
+commit adds this record and the images. Hardware execution remains inactive.
+
+[Checklist v3](../../../Verified-Hardware-and-Checklist/Checklist/FA617NT-Checklist-v3.html)
+contains 100 items across eight groups. Its blob is
+`e2296160f03c7350550e8b2e6d6b6883ca0d60bd`. The
+[hardware paths](../../../Verified-Hardware-and-Checklist/Hardware-Paths/)
+and [installed software](../../../Install-Build-Directions/Installed-Software.md)
+remain unchanged.
+
+### Running release
+
+![QH-05 release on KWin Wayland with Dashboard and Quick](QH-05/QH05-Desktop.png)
+
+The [offline guest capture](../../../tests/tcg/README.md#capture-dashboard-and-quick-together)
+shows the unmodified release in default simulation at 2 Hz. KWin Wayland
+reported PID 174 for both windows and the private D-Bus owner matched.
+Main was 1180 × 1010 at (16, 16). Quick was 560 × 1040 at (1224, 16).
+The guest recorded the entire 1800 × 1080 display. Xvfb provided KWin's
+in-memory output. The Qt client used Wayland. The serial receiver verified
+the PNG against guest SHA-256
+`99e2431e6368235da600ac07bd5796f75d6f92c94e77c995028ee9bd9c9a1994`.
+
+The remaining images are [Qt offscreen captures](../../../tests/capture/README.md)
+from the same release binary. Main is 1280 × 1024 and Quick is 560 × 1040.
+The capture plugin clicked each tab and scrolled under the fixed header.
+Desktop services were disabled in this session. Readings change between
+shots. The original gallery and ZIP include all 29 page views and the
+guest display. This register retains the 12 opening views and 10 additional
+views. Lower Settings inventory captures with scratch paths stay in the
+separate gallery.
+
+| Page | Main window | Quick |
+| --- | --- | --- |
+| Dashboard | [Overview](QH-05/Main-1-Dashboard.png) · [Sensors](QH-05/Main-1-Dashboard-scroll-01.png) | [Overview](QH-05/Quick-1-Dashboard.png) · [Power](QH-05/Quick-1-Dashboard-scroll-01.png) · [Sensors](QH-05/Quick-1-Dashboard-scroll-02.png) |
+| Processor | [Policy and history](QH-05/Main-2-Processor.png) · [Cores and limits](QH-05/Main-2-Processor-scroll-01.png) | [Policy](QH-05/Quick-2-Processor.png) · [Cores](QH-05/Quick-2-Processor-scroll-01.png) · [APU](QH-05/Quick-2-Processor-scroll-02.png) · [Limits](QH-05/Quick-2-Processor-scroll-03.png) |
+| Graphics | [Both AMD devices](QH-05/Main-3-Graphics.png) | [680M and RX](QH-05/Quick-3-Graphics.png) · [RX cap](QH-05/Quick-3-Graphics-scroll-01.png) |
+| Cooling | [Fans and curve](QH-05/Main-4-Cooling.png) | [Fan selection](QH-05/Quick-4-Cooling.png) · [Curve](QH-05/Quick-4-Cooling-scroll-01.png) |
+| ASUS | [Platform and lighting](QH-05/Main-5-ASUS.png) | [GPU Mode](QH-05/Quick-5-ASUS.png) · [Keyboard](QH-05/Quick-5-ASUS-scroll-01.png) |
+| Settings | [Helper, profiles and Quick](QH-05/Main-6-Settings.png) | [Helper and profiles](QH-05/Quick-6-Settings.png) |
+
+### Source and dependencies
+
+Ground-Master recorded H005 during development. The
+[H005 register](https://github.com/Hieraphant/OmaAsus/blob/319c48ba410398f50777755568e7433835d3a9ae/Development-and-Tracking/Registers/Build-Register-Tracker/BUILD.md)
+identifies [source a18b575a47cca95650680072ace50d35c5164a2b](https://github.com/Hieraphant/OmaAsus/commit/a18b575a47cca95650680072ace50d35c5164a2b).
+Verified telemetry subtree `fbc61664f90a114f8aedcc58bdb8936c49160725`.
+The [Cargo manifest](../../../core/Cargo.toml) and lockfile pin that
+source. H005 adds a fuller simulation and a coalesced inventory and
+service refresh. The Qt [bridge](../../../core/src/lib.rs) delegates
+Re-check and manual GPU transition planning to the shared Rust APIs.
+
+The two Qt windows share one [Session](../../../desktop/session.cpp),
+one feed, one history and one [profile store](../../../desktop/profiles.cpp).
+Rust still owns every hardware reader, sample schedule and data route.
+Qt resolves the published fields, draws the charts and edits local requests.
+No Iced application build or additional runtime dependency is required.
+Cargo still has 77 registry entries. No lock enforcement is used.
+
+### Checklist coverage in Main and Quick
+
+| Group | Implemented and verified scope |
+| --- | --- |
+| Dashboard · win01 | Active profile, helper and last apply are distinct. CPU Tctl and two PCI-specific edge histories, two load trends with clocks, separate RPM bars and peaks, core and skin pairs, native package, APU PPT, RX draw, STAPM limit, report age, PPT fast graph and auxiliary temperatures. Missing values break only their own series. |
+| Processor · win02 and cpu-boost | CPU identity, AMD P-state, governor, Powersave-gated EPP and custom values, independent boost and SMT, current MHz bounds, per-thread speeds and load, preferred stars and Tctl history. CPU Revert and Save are independent of power requests. |
+| Power · win03 | Processor includes APU readings and a responsive 15-field grid, five columns on wide layouts. Eleven LIMIT and VALUE pairs, STT minimum, two time constants, PROCHOT with no readback and a deselectable behavior choice. Save, Load and Clear stay local. |
+| Graphics · win04 | 680M at 0000:78:00.0 and RX 7700S at 0000:03:00.0 have separate readings, eight mode choices and PCI-keyed drafts. Whole-watt RX caps require fresh bounds. Save mode only preserves an invalid cap draft and the prior saved cap. Details show PCIe, memory, clock tables, voltage, RX thermal thresholds and SmartShift. Refresh uses the shared graphics group. |
+| Cooling · win05 | Active ASUS table, fan modes, both RPM readings, observed peaks, separate fan presets and an eight-point editor. Group drag maintains 1 °C spacing and nondecreasing duty across 0–100%. Arrow keys adjust points. Release saves locally and shows rounded PWM. A custom curve clears as one setting. |
+| ASUS · win09 and win06 | GPU Mode follows the confirmed firmware pair. Preview uses the shared Hybrid path, interruption and restart warnings, Cancel and invalidation on changed readback. SAG is informational. Panel Overdrive shows readback. Brightness, effect and speed are independent local selections. |
+| Settings · win10, win07, quick-shortcut and saved-clear | Helper and manual guide, non-activating Re-check, inventory, power-profiles-daemon availability, sampling, placement, size, opacity, shortcut recorder, tray and Quit. Inspect, create, duplicate, rename, activate locally, select default and delete custom profiles. Clear one or all and Undo preserve drafts. |
+| Quick and shared · win11 and shared | Six wrapped tabs, independent scrolling and navigation, expand to the current page, shared drafts, active profile, preview and sources. Both Dashboards expose manual OS mode separately. Startup and resume or charger automation are off. |
+
+Simulation and fixture profiles last for the process lifetime. In explicit
+live mode, only saved settings, names and the default persist in the Qt
+config directory via atomic replacement. Tests exercised persistence against
+temporary files without starting live collection. Drafts, undo, activation
+and manual OS mode stay out of the file. The Ground-Master file is untouched.
+
+### Build and verification
+
+A fresh [Release build](../../../Install-Build-Directions/Current/BUILD.md)
+used Debian 13 amd64, GCC 14.2, Qt 6.8.2, CMake 3.31.6, Ninja 1.12.1,
+Rust and Cargo 1.101.0, LayerShellQt 6.3.4 and KF6GlobalAccel 6.13.
+Both Plasma adapters were required. Built all targets and the optional
+workload target with offline Cargo after populating the cache. The capture
+plugin and the guest tools are test-only.
+
+| Verification | Result |
+| --- | --- |
+| Rust and QML | All 38 tests of the exact exported H005 telemetry crate and 3 Qt bridge tests passed. Rust formatting, Clippy with warnings denied and qmllint passed. |
+| [Host windows](../../../tests/smoke.cpp) | 17 Qt entries passed with warnings treated as failures. Each window exposed all 411 simulated fields. The recorder and 1.25× scale suites passed with 3 entries each. The host launcher skipped because AF_UNIX returned EPERM. |
+| Acquisition | In 2.1-second fixture intervals, main alone and both windows recorded 2/2 opens at 1 Hz, 4/4 at 2 Hz and 10/11 at 5 Hz. No fixture writes or second polling stream. History gaps, missed RyzenAdj data, stale recovery, zero RPM and firmware changes were exercised. |
+| Local editing | Cross-window text focus across samples, profile isolation, atomic save and reload, damaged file preservation, GPU bounds and mode-only saves, keyboard selections, preview cancellation and grouped fan drag to 100% passed. |
+| [Distribution fixture](../../../tests/distribution.py) | Corrupt archive rejection, desktop entry, per-user install, help, update, removal and unrelated-file preservation passed in a disposable home. |
+| [Virtual desktop](../../../tests/tcg/README.md) | Offline QEMU 10.0.13 TCG, Linux 6.12.117, KWin 6.3.6, private buses, UID/GID 1000, zero effective capabilities. The launcher passed on separate offscreen and Wayland guest buses. All 5 Qt desktop entries passed with zero skips, including all 12 tab and window combinations in the shared Qt test target. |
+| Placement and shortcut | At 1280 × 800 the release Quick measured 560 × 768 at (704, 16). KWin verified 360 × 410 at (12, 12), (460, 12) and (908, 12). KGlobalAccel registration, cancel, conflict, local activation, service delivery and clear passed. |
+| Single instance and tray | Four repeat launches retained one owner. Simulated StatusNotifier activation, withdrawal, re-registration, retained Performance, Quit, name release and fresh launch passed. Both QEMU runs and guest exit markers returned 0. |
+
+Both guest boots checked the host release SHA-256 values before running.
+
+| Target | SHA-256 |
+| --- | --- |
+| `omaasus-qt` | `11a49ab6d8b964d8535f52adcc0dc61482dff4620f5b34d1afea7dce692e36ce` |
+| `desktop-test` | `7c1bec1ff8c685e43561c13d904f6f26a2b80b13793e8582a42eac0c606801f9` |
+
+### Outstanding requirements
+
+- Hardware Apply, selective Retry, command conversion, write/readback
+  comparisons, helper installation, firmware changes, pending restart
+  tracking, OS mode, keyboard writes and automatic reapply require the
+  future execution framework. No successful application is implied.
+- Verify physical FA617NT telemetry and device-specific bounds separately.
+  Live RyzenAdj can execute with elevated privileges under the installation
+  baseline. No live mode, privileged hardware operation or hardware write
+  was used here.
+- The guest uses software rendering and a simulated tray host. A physical
+  Plasma panel, keyboard events, display scaling and focus on real monitors
+  remain unverified. The minimal guest logged a missing applications menu
+  and a thread-storage message at compositor shutdown.
+- No release promotion or changes to other branches.
