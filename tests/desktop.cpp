@@ -133,7 +133,7 @@ private slots:
         session.toggleQuick();
         QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
         const QStringList controls{"thermalHistory", "powerGrid", "rx-mode",
-                                   "curvePlot", "gpuMode", "inspect"};
+                                   "fan-mode", "gpuMode", "sampling-slider"};
         for (int i = 0; i < controls.size(); ++i) {
             for (auto *win : {main, quick}) {
                 const auto button = QString("tab-%1").arg(i);
@@ -150,6 +150,71 @@ private slots:
                 QVERIFY(!win->grabWindow().isNull());
             }
         }
+        session.toggleQuick();
+        QTRY_VERIFY(!quick->isVisible());
+    }
+
+    void savedState()
+    {
+        auto *book = session.book();
+        QVERIFY(book->path().isEmpty());
+        auto *main = session.mainWindow();
+        auto *quick = session.quickWindow();
+        session.toggleQuick();
+        QTRY_VERIFY_WITH_TIMEOUT(quick->isExposed(), 10000);
+        auto open = [main, quick](int page) {
+            main->setProperty("page", page);
+            quick->setProperty("page", page);
+            QCoreApplication::processEvents();
+        };
+        // The placement fixture is only 410 pixels tall. Exercise the QML
+        // handlers below the fold without depending on compositor scrolling.
+        auto press = [](QQuickWindow *win, const QString &id) {
+            auto *button = item(win, id);
+            return button && button->isVisible() && button->isEnabled()
+                && QMetaObject::invokeMethod(button, "clicked");
+        };
+        open(1);
+        book->edit("power", "fast", "47");
+        book->edit("power", "slow", "38.25");
+        QVERIFY(press(main, "behavior-0"));
+        QVERIFY(press(main, "power-save"));
+        QVERIFY(press(quick, "power-reset"));
+        book->edit("power", "fast", "32");
+        QVERIFY(press(quick, "power-save"));
+        const auto power = book->current()["power"].toMap();
+        QCOMPARE(power.size(), 3);
+        QCOMPARE(power["slow"].toString(), "38.25");
+
+        open(2);
+        const QString pci = "0000:03:00.0";
+        QTRY_VERIFY_WITH_TIMEOUT(item(quick, "rx-cap")->isEnabled(), 10000);
+        book->edit(pci, "mode", "high");
+        book->edit(pci, "cap", "105");
+        QVERIFY(press(main, pci + "-save"));
+        book->edit(pci, "cap", "");
+        QVERIFY(!item(quick, pci + "-save")->isEnabled());
+        book->edit(pci, "mode", "");
+        book->edit(pci, "cap", "108");
+        QVERIFY(press(quick, pci + "-save"));
+        QCOMPARE(book->current()[pci].toMap()["mode"].toString(), "high");
+        book->edit(pci, "mode", "low");
+        book->edit(pci, "cap", "121");
+        QVERIFY(press(main, pci + "-save"));
+        QCOMPARE(book->current()[pci].toMap()["mode"].toString(), "low");
+        QCOMPARE(book->current()[pci].toMap()["cap"].toString(), "108");
+
+        open(3);
+        QVERIFY(press(main, "fan-mode-0"));
+        QVERIFY(!press(quick, "preset-0"));
+        QVERIFY(press(main, "fan-mode-1"));
+        QVERIFY(press(main, "preset-0"));
+        const auto silent = book->current()["fan.cpu"].toMap();
+        QVERIFY(press(quick, "preset-2"));
+        QVERIFY(book->current()["fan.cpu"].toMap() != silent);
+        QVERIFY(press(main, "undo-curve"));
+        QCOMPARE(book->current()["fan.cpu"].toMap(), silent);
+        QVERIFY(!press(quick, "undo-curve"));
         session.toggleQuick();
         QTRY_VERIFY(!quick->isVisible());
     }

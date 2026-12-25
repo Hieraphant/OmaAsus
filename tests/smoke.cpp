@@ -130,19 +130,11 @@ private slots:
         QVERIFY(item(quick, "profile-0"));
         QVERIFY(item(quick, "profile-0")->property("selected").toBool());
         session.setBrightness(3);
-        for (auto *win : {quick, main}) {
-            QVERIFY(item(win, "brightness-value"));
-            QCOMPARE(item(win, "brightness-value")->property("text").toString(), QString("3 / 3"));
-        }
-        auto *slider = item(main, "brightness-slider");
-        QVERIFY(slider);
-        main->requestActivate();
-        QTRY_VERIFY_WITH_TIMEOUT(main->isActive(), 1500);
-        slider->forceActiveFocus();
-        QTRY_VERIFY_WITH_TIMEOUT(slider->hasActiveFocus(), 1500);
-        QTest::keyClick(main, Qt::Key_Left);
-        QTRY_COMPARE_WITH_TIMEOUT(session.brightness(), 2, 1000);
-        QCOMPARE(item(quick, "brightness-value")->property("text").toString(), QString("2 / 3"));
+        QVERIFY(item(quick, "brightness-3")->property("selected").toBool());
+        QVERIFY(!item(main, "brightness-3")->isVisible());
+        QVERIFY(click(quick, "brightness-2"));
+        QCOMPARE(session.brightness(), 2);
+        QVERIFY(item(quick, "brightness-2")->property("selected").toBool());
 
         session.setRate(1);
         const auto previous = session.report()["sample"].toULongLong();
@@ -184,7 +176,7 @@ private slots:
             QSet<QString> routed;
             for (int page = 0; page < 6; ++page) {
                 QVERIFY(click(win, QString("tab-%1").arg(page)));
-                if (page < 5) {
+                {
                     // Inspect the full route, including values in the cards.
                     auto *button = item(win, "sources");
                     QVERIFY(button);
@@ -226,6 +218,10 @@ private slots:
         session.setRate(5);
         auto native = [&] { return session.traces().value("cpu.tctl").toList(); };
         QTRY_VERIFY(!native().isEmpty());
+        // Start the timed observation on a new publication. A recently
+        // opened page can still be showing the previous demand's history.
+        const auto prior = native().last().toMap()["ms"].toLongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(native().last().toMap()["ms"].toLongLong() > prior, 2500);
         const auto old = native();
         const auto last = old.last().toMap()["ms"].toLongLong();
         // Deliberately block the Qt event loop. Acquisition must continue.
@@ -241,6 +237,7 @@ private slots:
             if (stamp > last)
                 ++fresh;
         }
+        qInfo() << "After blocking the event loop" << fresh << "new samples in" << previous - last << "ms";
         QVERIFY(fresh >= 3 && fresh <= 8);
         QVERIFY(native().size() <= 120);
         QVERIFY(session.traces().value("apu.fast.value").toList().size() < native().size());
@@ -604,11 +601,23 @@ private slots:
         QVERIFY(preview->property("text").toString().contains("3 / 3"));
         session.setBrightness(1);
         QVERIFY(preview->property("text").toString().contains("1 / 3"));
-        QCOMPARE(item(main, "brightness-value")->property("text").toString(), "1 / 3");
+        QVERIFY(click(quick, "tab-0"));
+        QVERIFY(item(quick, "brightness-1")->property("selected").toBool());
     }
 
     void compactGeometry()
     {
+        QTRY_COMPARE(quick->width(), 560);
+        QTRY_VERIFY(item(quick, "pageScroll")->property("contentHeight").toReal() <= 950);
+        QVERIFY(click(quick, "tab-5"));
+        QTRY_VERIFY(item(quick, "pageScroll")->property("contentHeight").toReal() < 650);
+        QVERIFY(!item(quick, "profile-name"));
+        session.setMargin(64);
+        const auto area = quick->screen()->availableGeometry();
+        const int gap = qMin(64, qMin(area.width(), area.height()) / 25);
+        QCOMPARE(session.property("panelGeometry").toMap()["gap"].toInt(), gap);
+        session.setMargin(16);
+        QVERIFY(click(quick, "tab-0"));
         session.setPanelHeight(400);
         for (const int width : {360, 560, 640}) {
             session.setPanelWidth(width);
@@ -617,6 +626,12 @@ private slots:
             QTest::qWait(40);
             auto *scroll = item(quick, "pageScroll");
             QVERIFY(scroll);
+            auto *legend = item(quick, "legend-apu.fast.value");
+            QVERIFY(legend);
+            const auto right = legend->mapRectToScene(legend->boundingRect()).right();
+            QVERIFY(right <= width - 12);
+            if (width == 360)
+                QCOMPARE(legend->property("text").toString(), "PPT fast");
             QVERIFY(scroll->property("contentHeight").toReal() > scroll->height());
             auto *tab = item(quick, "tab-5");
             QVERIFY(tab);
@@ -662,7 +677,7 @@ private slots:
         book.reset("cpu", false);
         book.edit("cpu", "governor", "performance");
         QVERIFY(book.save("cpu"));
-        QVERIFY(!book.saved()["cpu"].toMap().contains("epp"));
+        QCOMPARE(book.saved()["cpu"].toMap()["epp"].toString(), "power");
         QVERIFY(book.makeDefault());
         QVERIFY(book.create("Copy", true));
         QCOMPARE(book.active(), 3);
@@ -712,6 +727,17 @@ private slots:
         QVERIFY(item(quick, "powerGrid")->property("columns").toInt() < 5);
         QVERIFY(!item(main, "cpu-apply")->isEnabled());
         QVERIFY(!item(quick, "power-apply")->isEnabled());
+        QTRY_COMPARE_WITH_TIMEOUT(item(quick, "cpu-boost")->property("selection").toInt(), 1, 2500);
+        QVERIFY(press(quick, "cpu-boost-0"));
+        QVERIFY(press(main, "cpu-boost-1"));
+        QVERIFY(!item(quick, "cpu-save")->isEnabled());
+        QVERIFY(!book->drafts().contains("cpu"));
+        book->edit("cpu", "epp", "191");
+        QVERIFY(press(quick, "governor-0"));
+        QVERIFY(!item(main, "epp")->isEnabled());
+        QVERIFY(press(quick, "governor-1"));
+        QCOMPARE(item(main, "customEpp")->property("text").toString(), "191");
+        QVERIFY(press(quick, "cpu-reset"));
         QVERIFY(press(quick, "cpu-boost-0"));
         QCOMPARE(item(main, "cpu-boost")->property("selection").toInt(), 0);
         auto *fast = item(main, "request-fast");
@@ -747,8 +773,12 @@ private slots:
         QVERIFY(press(main, "rx-details"));
         QVERIFY(item(main, "field-rx.smartshift_apu"));
         QVERIFY(!item(quick, "field-rx.smartshift_apu"));
+        QVERIFY(!item(quick, "igpu-clocks")->isVisible());
+        QVERIFY(press(quick, "device-0"));
+        QVERIFY(!item(quick, "rx-mode")->isVisible());
         QVERIFY(press(quick, "igpu-clocks"));
         QVERIFY(item(quick, "field-igpu.pp_od_clk_voltage"));
+        QVERIFY(press(quick, "device-1"));
         QVERIFY(press(main, "rx-thresholds"));
         QVERIFY(item(main, "field-rx.junction.crit_hyst"));
         const QString pci = "0000:03:00.0";
@@ -767,9 +797,21 @@ private slots:
         QCOMPARE(book->current()[pci].toMap()["cap"].toString(), "105");
         QCOMPARE(book->current()[pci].toMap()["mode"].toString(), "low");
         QCOMPARE(book->drafts()[pci].toMap()["cap"].toString(), "125");
+        QVERIFY(!item(quick, pci + "-save")->isEnabled());
+        QVERIFY(press(main, pci + "-reset"));
+        book->edit(pci, "cap", "");
+        QVERIFY(!item(main, pci + "-save")->isEnabled());
+        book->edit(pci, "mode", "");
+        book->edit(pci, "cap", "106");
+        QVERIFY(press(quick, pci + "-save"));
+        QCOMPARE(book->current()[pci].toMap()["mode"].toString(), "low");
+        QVERIFY(press(main, "clear-" + pci + "-cap"));
+        QVERIFY(!book->current()[pci].toMap().contains("cap"));
+        QVERIFY(press(quick, "undo-profile"));
+        QCOMPARE(book->current()[pci].toMap()["cap"].toString(), "106");
         book->edit(pci, "cap", "108");
         QVERIFY(press(quick, pci + "-reset"));
-        QCOMPARE(item(main, "rx-cap")->property("text").toString(), "105");
+        QCOMPARE(item(main, "rx-cap")->property("text").toString(), "106");
 
         for (auto *win : {main, quick})
             QVERIFY(click(win, "tab-4"));
@@ -801,8 +843,10 @@ private slots:
         QVERIFY(name && name->setProperty("text", "Desk"));
         QVERIFY(press(main, "copy-profile"));
         QCOMPARE(book->active(), 1);
-        QCOMPARE(item(quick, "inspect")->property("currentIndex").toInt(), 3);
-        QVERIFY(press(quick, "activate-profile"));
+        QCOMPARE(item(quick, "active-profile")->property("currentIndex").toInt(), 1);
+        QCOMPARE(item(main, "inspect")->property("currentIndex").toInt(), 3);
+        QVERIFY(press(main, "activate-profile"));
+        QCOMPARE(item(quick, "active-profile")->property("currentIndex").toInt(), 3);
         QCOMPARE(session.profile(), 3);
         QVERIFY(click(main, "tab-0"));
         QVERIFY(item(main, "profile-1") && !item(main, "profile-1")->property("selected").toBool());
@@ -817,6 +861,10 @@ private slots:
         for (auto *win : {main, quick})
             QVERIFY(click(win, "tab-3"));
         auto *book = session.book();
+        QVERIFY(!item(quick, "preset-0")->isVisible());
+        QVERIFY(!item(main, "curvePlot")->isEnabled());
+        QVERIFY(!book->current().contains("fan.cpu"));
+        QVERIFY(press(main, "fan-mode-1"));
         QVERIFY(press(quick, "preset-0"));
         auto curve = [book](const QString &group) {
             return book->current()[group].toMap()["curve"].toList();
@@ -824,7 +872,18 @@ private slots:
         const auto before = curve("fan.cpu");
         QCOMPARE(before.size(), 8);
         QCOMPARE(before.first().toList().at(0).toInt(), 30);
+        QVERIFY(press(quick, "preset-2"));
+        QVERIFY(curve("fan.cpu") != before);
+        QVERIFY(press(main, "undo-curve"));
+        QCOMPARE(curve("fan.cpu"), before);
+        QVERIFY(!item(quick, "undo-curve")->isEnabled());
+        QVERIFY(press(quick, "fan-mode-0"));
+        QVERIFY(!item(main, "preset-2")->isEnabled());
+        QVERIFY(!book->setCurve("fan.cpu", before));
+        QVERIFY(press(main, "fan-mode-1"));
+        QCOMPARE(curve("fan.cpu"), before);
         QVERIFY(press(quick, "fan-1"));
+        QVERIFY(press(quick, "fan-mode-1"));
         QVERIFY(press(quick, "preset-2"));
         const auto other = curve("fan.gpu");
         QCOMPARE(other.size(), 8);

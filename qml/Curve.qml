@@ -7,6 +7,9 @@ import "Requests.js" as Req
 ColumnLayout {
     id: root
     required property var points
+    property bool compact: false
+    // Discard a drag preview when the other window replaces this curve.
+    onPointsChanged: if (drag.pressed && drag.initial.length && JSON.stringify(points) !== JSON.stringify(drag.initial)) stop()
     property var moving: []
     readonly property var shown: moving.length ? moving : points
     property int selected: 0
@@ -17,7 +20,7 @@ ColumnLayout {
     function move(t, duty) {
         if (points.length === 8) finished(Req.movePoint(points,selected,t,duty))
     }
-    function stop() { moving = []; selected = 0 }
+    function stop() { drag.initial = []; moving = []; selected = 0 }
     Note {
         text: root.point ? "Point " + (root.selected+1) + "     " + root.point[0] + " °C   ·   " + root.point[1] +
               "%   ·   PWM " + Math.round(root.point[1] * 255 / 100) : "No complete curve. Select a preset to start."
@@ -31,7 +34,7 @@ ColumnLayout {
         readonly property real w: Math.max(1,width-xOrigin-20)
         readonly property real h: Math.max(1,height-yOrigin-29)
         Layout.fillWidth: true
-        implicitHeight: width < 400 ? 230 : 287
+        implicitHeight: root.compact ? 178 : width < 400 ? 230 : 287
         activeFocusOnTab: true
         Accessible.name: "Fan curve. Tab through points below or use arrows for the selected point."
         function px(i) { return xOrigin + root.shown[i][0] * w/100 }
@@ -86,6 +89,7 @@ ColumnLayout {
             }
         }
         MouseArea {
+            id: drag
             anchors.fill: parent
             enabled: root.points.length === 8
             preventStealing: true
@@ -102,10 +106,11 @@ ColumnLayout {
                                             100-100*(mouse.y-plot.yOrigin)/plot.h)
             }
             onReleased: {
+                initial = []
                 if (root.moving.length === 8) root.finished(root.moving)
                 root.moving = []
             }
-            onCanceled: root.moving = []
+            onCanceled: { initial = []; root.moving = [] }
         }
     }
     onShownChanged: plot.requestPaint()
@@ -113,7 +118,7 @@ ColumnLayout {
     GridLayout {
         Layout.fillWidth: true
         rowSpacing: 5; columnSpacing: 4
-        columns: width < 600 ? 4 : 8
+        columns: width < 320 ? 3 : width < 645 ? 4 : 8
         Repeater {
             model: root.shown.length
             JadeButton {

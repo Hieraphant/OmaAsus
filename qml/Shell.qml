@@ -115,7 +115,7 @@ Window {
                 Layout.fillWidth: true
                 columnSpacing: 2
                 rowSpacing: 2
-                columns: root.narrow ? 3 : 6
+                columns: root.width < (root.compact ? 535 : 700) ? 3 : 6
                 Repeater {
                     model: Jade.names
                     JadeButton {
@@ -123,7 +123,7 @@ Window {
                         required property string modelData
                         objectName: "tab-" + index
                         text: modelData
-                        glyph: root.width < 435 || (root.width >= 700 && root.width < 825)
+                        glyph: root.compact || root.width < 435 || (root.width >= 700 && root.width < 825)
                                ? "" : Jade.glyphs[index]
                         font.pixelSize: root.compact ? 12 : 14
                         Layout.fillWidth: true

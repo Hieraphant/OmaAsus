@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJSValue>
+#include <QRegularExpression>
 #include <QSaveFile>
 
 namespace {
@@ -17,6 +18,46 @@ const QMap<QString, QStringList> keys{
     {"keyboard", {"brightness", "effect", "speed"}},
     {"fan.cpu", {"mode", "curve"}}, {"fan.gpu", {"mode", "curve"}}
 };
+
+bool isFan(const QString &group)
+{
+    return group == "fan.cpu" || group == "fan.gpu";
+}
+
+QString validatePower(const QString &key, const QString &request)
+{
+    if (request.isEmpty())
+        return {};
+    static const QStringList scaled{"stapm", "fast", "slow", "apu", "stt_min",
+                                    "tdc_vdd", "tdc_soc", "edc_vdd", "edc_soc"};
+    const bool milli = scaled.contains(key);
+    static const QRegularExpression number(R"(^([0-9]*)(?:\.([0-9]*))?\z)");
+    const auto match = number.match(request);
+    if (!match.hasMatch() || request == ".")
+        return "Use a nonnegative number.";
+    auto fraction = match.captured(2);
+    while (fraction.endsWith('0'))
+        fraction.chop(1);
+    if (fraction.size() > (milli ? 3 : 0))
+        return milli ? "Use up to 3 decimals." : "Whole number required.";
+    // Check the exact decimal representation, without rounding through a double.
+    bool ok = false;
+    const auto digits = match.captured(1) + (milli ? fraction.leftJustified(3, '0') : QString());
+    const auto raw = digits.isEmpty() ? 0 : digits.toULongLong(&ok);
+    if ((!digits.isEmpty() && !ok) || raw >= 4294967295ULL)
+        return "Exceeds command range.";
+    return {};
+}
+
+bool integer(const QVariant &value, int low, int high)
+{
+    if (value.metaType().id() == QMetaType::Bool)
+        return false;
+    static const QRegularExpression digits(R"(^[0-9]+\z)");
+    bool ok = false;
+    int n = value.toString().toInt(&ok);
+    return ok && n >= low && n <= high && digits.match(value.toString()).hasMatch();
+}
 
 bool validCurve(const QVariant &value)
 {
@@ -30,13 +71,40 @@ bool validCurve(const QVariant &value)
             return false;
         bool okT, okD;
         const int t = p[0].toInt(&okT), d = p[1].toInt(&okD);
-        if (!okT || !okD || t != p[0].toDouble() || d != p[1].toDouble()
+        if (!okT || !okD || !integer(p[0], 0, 100) || !integer(p[1], 0, 100)
             || t <= lastT || t > 100 || d < lastDuty || d > 100)
             return false;
         lastT = t;
         lastDuty = d;
     }
     return true;
+}
+
+bool validValue(const QString &group, const QString &key, const QVariant &value)
+{
+    const auto s = value.toString();
+    if (isFan(group))
+        return key == "curve" ? validCurve(value) : s == "Auto (2)" || s == "Custom (1)";
+    if (s.isEmpty() || s.size() > 64)
+        return false;
+    if (group == "power")
+        return key == "behavior" ? s == "Power saving" || s == "Max performance"
+                                 : validatePower(key, s).isEmpty();
+    if (group == "cpu") {
+        if (key == "governor")
+            return s == "performance" || s == "powersave";
+        if (key == "epp")
+            return QStringList{"default", "performance", "balance_performance", "balance_power", "power"}.contains(s)
+                || integer(value, 0, 255);
+        return key == "boost" || key == "smt" ? integer(value, 0, 1) : integer(value, 1, INT_MAX);
+    }
+    if (group == "keyboard")
+        return key == "effect" ? integer(value, 0, 1) || s == "10"
+                               : integer(value, 0, key == "speed" ? 2 : 3);
+    if (key == "cap")
+        return integer(value, 0, INT_MAX);
+    return QStringList{"auto", "low", "high", "profile_standard", "profile_min_sclk",
+                       "profile_min_mclk", "profile_peak"}.contains(s);
 }
 
 bool validSaved(const QVariantMap &saved)
@@ -46,10 +114,15 @@ bool validSaved(const QVariantMap &saved)
             return false;
         const auto values = fields.toMap();
         for (const auto &[key, value] : values.asKeyValueRange()) {
-            if (!keys[group].contains(key) || (key == "curve" ? !validCurve(value)
-                : !value.canConvert<QString>() || value.toString().size() > 64))
+            if (!keys[group].contains(key) || !validValue(group, key, value))
                 return false;
         }
+        if (isFan(group) && (!values.contains("mode")
+            || (values["mode"] == "Custom (1)" && !values.contains("curve"))))
+            return false;
+        if (group == "cpu" && values.contains("min") && values.contains("max")
+            && values["min"].toInt() > values["max"].toInt())
+            return false;
     }
     return true;
 }
@@ -59,6 +132,11 @@ void setGroup(QVariantMap &map, const QString &key, const QVariantMap &values)
     if (values.isEmpty()) map.remove(key);
     else map[key] = values;
 }
+}
+
+QString Profiles::powerError(const QString &key, const QString &request) const
+{
+    return validatePower(key, request);
 }
 
 Profiles::Profiles(QString path, QObject *parent) : QObject(parent), m_path(std::move(path))
@@ -72,10 +150,10 @@ Profiles::Profiles(QString path, QObject *parent) : QObject(parent), m_path(std:
     m_notice = "Profile file unreadable or incompatible. Saving disabled to preserve it.";
     if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
         return;
-    auto obj = QJsonDocument::fromJson(file.readAll()).object();
+    const auto obj = QJsonDocument::fromJson(file.readAll()).object();
     auto profiles = obj["profiles"].toArray();
     int fallback = obj["default"].toInt(-1);
-    if (obj["version"].toInt() != 1 || profiles.size() < 3 || fallback < 0 || fallback >= profiles.size())
+    if (obj.size() != 3 || obj["version"].toInt() != 1 || profiles.size() < 3 || fallback < 0 || fallback >= profiles.size())
         return;
     QList<Entry> items;
     QStringList seen;
@@ -83,7 +161,7 @@ Profiles::Profiles(QString path, QObject *parent) : QObject(parent), m_path(std:
         const auto record = value.toObject();
         const auto name = record["name"].toString().trimmed();
         const auto values = record["saved"].toObject().toVariantMap();
-        if (name.isEmpty() || name.size() > 40 || name.contains('/') || name.contains('&')
+        if (record.size() != 2 || name.isEmpty() || name.size() > 40 || name.contains('/') || name.contains('&')
             || seen.contains(name, Qt::CaseInsensitive)
             || (items.size() < 3 && name != m_items[items.size()].name)
             || !record["saved"].isObject() || !validSaved(values))
@@ -160,54 +238,108 @@ void Profiles::activate(int index)
 
 void Profiles::edit(const QString &group, const QString &key, const QVariant &value)
 {
-    if (!keys.value(group).contains(key))
+    if (!keys.value(group).contains(key) || isFan(group))
         return;
-    auto &drafts = m_items[m_active].drafts;
-    auto fields = drafts.value(group).toMap();
+    auto &item = m_items[m_active];
+    auto fields = item.drafts.value(group).toMap();
+    auto edits = item.pending.value(group).toMap();
     const auto v = value.metaType() == QMetaType::fromType<QJSValue>()
         ? value.value<QJSValue>().toVariant() : value;
-    if (!v.isValid() || v.isNull() || (v.metaType().id() == QMetaType::QString && v.toString().isEmpty()))
+    if (!v.isValid() || v.isNull() || (v.metaType().id() == QMetaType::QString && v.toString().isEmpty())) {
         fields.remove(key);
-    else
+        edits.remove(key);
+    } else {
         fields[key] = v;
-    setGroup(drafts, group, fields);
+        if (item.saved.value(group).toMap().value(key) == v)
+            edits.remove(key);
+        else
+            edits[key] = v;
+    }
+    setGroup(item.drafts, group, fields);
+    setGroup(item.pending, group, edits);
     message({});
 }
 
 void Profiles::reset(const QString &group, bool loadSaved)
 {
+    if (isFan(group))
+        return;
     auto &item = m_items[m_active];
     setGroup(item.drafts, group, loadSaved ? item.saved.value(group).toMap() : QVariantMap{});
+    item.pending.remove(group);
     message(loadSaved ? "Saved requests loaded." : "Draft cleared.");
 }
 
-bool Profiles::save(const QString &group, bool modeOnly)
+bool Profiles::save(const QString &group, bool modeOnly, bool allowEpp)
 {
-    if (!keys.contains(group) || (modeOnly && group != "0000:03:00.0"))
+    if (!keys.contains(group) || isFan(group) || (modeOnly && group != "0000:03:00.0"))
         return false;
     auto items = m_items;
     auto &item = items[m_active];
-    auto values = item.drafts.value(group).toMap();
-    if (modeOnly) {
-        // A missing or invalid cap range must not lock the mode request or
-        // discard a previously saved cap. Keep the unsaved draft as well.
-        const auto previous = item.saved.value(group).toMap();
-        values.remove("cap");
-        if (previous.contains("cap"))
-            values.insert("cap", previous.value("cap"));
-    }
-    if (group == "cpu") {
-        auto previous = item.saved.value(group).toMap();
-        // An explicit switch to performance must not resurrect a saved EPP.
-        if (values.value("governor") == "performance")
-            previous.remove("epp");
-        previous.insert(values);
-        values = previous;
-    }
-    setGroup(item.saved, group, values);
+    auto edits = item.pending.value(group).toMap();
+    auto changes = edits;
+    auto previous = item.saved.value(group).toMap();
+    if (modeOnly)
+        changes.remove("cap");
+    if (group == "cpu" && (!allowEpp || changes.value("governor", previous.value("governor")) == "performance"))
+        changes.remove("epp");
+    if (changes.isEmpty())
+        return message("No edits to save.");
+    // Clear is the only removal operation. Keep deferred EPP and invalid cap
+    // edits pending, distinct from the last successfully saved values.
+    previous.insert(changes);
+    for (const auto &key : changes.keys())
+        edits.remove(key);
+    setGroup(item.pending, group, edits);
+    setGroup(item.saved, group, previous);
     item.undoable = false;
     return commit(items, m_selected, m_active, m_default,
                   modeOnly ? "Saved RX mode only. Cap unchanged." : "Saved to " + item.name + " locally.");
+}
+
+bool Profiles::selectFanMode(const QString &group, bool custom, const QVariantList &readback)
+{
+    if (!isFan(group))
+        return false;
+    auto items = m_items;
+    auto &item = items[m_active];
+    auto fan = item.drafts.value(group).toMap();
+    // A saved Auto mode keeps a dormant custom curve, also across a restart.
+    // Never turn a firmware readback into an Auto curve.
+    if (custom && !fan.contains("curve") && validCurve(readback))
+        fan["curve"] = readback;
+    fan["mode"] = custom ? "Custom (1)" : "Auto (2)";
+    item.drafts[group] = fan;
+    item.previous.remove(group);
+    if (custom && !fan.contains("curve")) {
+        m_items[m_active] = item;
+        message("Select a preset to save a complete custom curve.");
+        return true;
+    }
+    item.saved[group] = fan;
+    item.undoable = false;
+    return commit(items, m_selected, m_active, m_default, "Fan preference saved locally.");
+}
+
+bool Profiles::setCurve(const QString &group, const QVariantList &points, bool undo)
+{
+    if (!isFan(group))
+        return false;
+    auto items = m_items;
+    auto &item = items[m_active];
+    auto fan = item.drafts.value(group).toMap();
+    const auto next = undo ? item.previous.value(group).toList() : points;
+    if (fan.value("mode") != "Custom (1)" || !validCurve(next))
+        return false;
+    const auto current = fan.value("curve");
+    if (undo)
+        item.previous.remove(group);
+    else if (validCurve(current) && current.toList() != next)
+        item.previous[group] = current;
+    fan["curve"] = next;
+    item.saved[group] = item.drafts[group] = fan;
+    item.undoable = false;
+    return commit(items, m_selected, m_active, m_default, "Curve saved locally. Firmware unchanged.");
 }
 
 bool Profiles::validName(const QString &name, int skip)
@@ -243,7 +375,14 @@ bool Profiles::rename(const QString &input)
 
 bool Profiles::makeDefault()
 {
-    return commit(m_items, m_selected, m_active, m_selected,
+    return setDefault(m_selected);
+}
+
+bool Profiles::setDefault(int index)
+{
+    if (index < 0 || index >= m_items.size())
+        return false;
+    return commit(m_items, m_selected, m_active, index,
                   m_path.isEmpty() ? "Default set for this session." : "Default set for the next start.");
 }
 
@@ -259,33 +398,37 @@ bool Profiles::erase()
     return commit(items, active, active, fallback, "Profile deleted.");
 }
 
-bool Profiles::clear(const QString &group, const QString &key)
+bool Profiles::clear(const QString &group, const QString &key, bool forActive)
 {
     auto items = m_items;
-    auto &item = items[m_selected];
+    auto &item = items[forActive ? m_active : m_selected];
     if (item.saved.isEmpty())
         return false;
     item.backup = item.saved;
     item.undoable = true;
-    if (group.isEmpty() && key.isEmpty())
+    item.restoreGroup = group;
+    if (group.isEmpty() && key.isEmpty()) {
         item.saved.clear();
-    else {
+        item.previous.clear();
+    } else {
         auto values = item.saved.value(group).toMap();
         if (!values.remove(key))
             return false;
-        if (key == "curve" && group.startsWith("fan."))
-            values.remove("mode");
+        if (isFan(group)) {
+            values.clear();
+            item.previous.remove(group);
+        }
         setGroup(item.saved, group, values);
     }
     return commit(items, m_selected, m_active, m_default, "Saved values cleared. Drafts preserved.");
 }
 
-bool Profiles::undo()
+bool Profiles::undo(bool forActive)
 {
-    if (!canUndo())
-        return false;
     auto items = m_items;
-    auto &item = items[m_selected];
+    auto &item = items[forActive ? m_active : m_selected];
+    if (!item.undoable)
+        return false;
     item.saved = item.backup;
     item.undoable = false;
     return commit(items, m_selected, m_active, m_default, "Saved values restored.");

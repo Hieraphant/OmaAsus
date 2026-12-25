@@ -11,7 +11,7 @@ Flow {
     property bool modeOnly: false
     property bool reload: false
     property bool extraLoad: false
-    property bool refresh: false
+    property bool allowEpp: true
     property string clearLabel: "Revert"
     Layout.fillWidth: true
     Layout.minimumWidth: 0
@@ -27,16 +27,12 @@ Flow {
         objectName: root.group + "-save"
         text: root.modeOnly ? "Save mode only" : "Save to profile"
         enabled: root.valid
-        onClicked: root.session.book.save(root.group, root.modeOnly)
+        onClicked: root.session.book.save(root.group, root.modeOnly, root.allowEpp)
     }
     JadeButton {
         visible: root.extraLoad
         text: "Load profile draft"
         onClicked: root.session.book.reset(root.group, true)
     }
-    JadeButton {
-        visible: root.refresh
-        text: "Refresh"
-        onClicked: root.session.refresh(2)
-    }
+
 }

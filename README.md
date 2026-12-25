@@ -35,24 +35,32 @@ or ASUS asks H005 for the corresponding details on its next native poll.
 Settings → **Re-check** refreshes inventory and service ownership together
 without starting any services.
 
-## Try the QH-05 editors
+## Try the profile editors
 
 Every page is available in both windows. Their tabs and expanded details are
 independent. Both edit the same active profile. Hardware actions, automatic
-reapplication, Retry and manual OS mode remain inactive.
+reapplication, Retry and manual OS mode remain inactive. Save merges explicit
+edits into the profile. Use Clear beside a saved row to remove that setting.
+Quick offers the everyday controls and a shortcut to full management in Main.
 
 - **Processor** keeps CPU requests separate from 15 power and thermal inputs.
-  Choose Powersave before editing EPP. Revert affects CPU only. Clear draft
+  Choose Powersave before editing EPP. Performance retains dormant preferences.
+  Revert affects CPU only. Clear draft
   empties the power inputs and behavior choice. Load profile draft restores them.
-- **Graphics** keeps one request per PCI address. A blank RX cap leaves the cap
-  unmanaged. Enter whole watts within the two fresh bounds. Expand a card to
+- **Graphics** keeps one request per PCI address. A blank RX cap or Unmanaged
+  mode keeps any previously saved value. Enter whole watts within the two
+  fresh bounds. Save mode only leaves an invalid cap in the editor and the
+  saved cap untouched. Expand a card to
   inspect PCIe, memory, thresholds or driver tables.
 - **Cooling** saves a preset or released point to the selected fan in the active
-  profile. Drag a point or select a point and use the arrow keys. PWM is a
+  profile. Choose Custom to edit. Auto retains the last custom curve. Both
+  windows share one curve undo per profile and fan. Drag a point or select
+  a point and use the arrow keys. PWM is a
   preview. The firmware table and observed RPM continue to come from the feed.
 - **ASUS** previews the steps for a manual GPU Mode change. The selection
   follows the confirmed pair. Edit keyboard brightness, effect and speed
-  independently. Save to profile records the available selections.
+  independently. Effect Off stops animation. Brightness Off is separate.
+  Save to profile records only explicitly edited selections.
 - **Settings** lets you inspect a profile without activating it. Enter a name
   before New, Duplicate or Rename. Activate changes the local selection. Clear
   removes a saved override or all overrides, preserves drafts and offers Undo.
@@ -61,7 +69,8 @@ reapplication, Retry and manual OS mode remain inactive.
 In live read-only mode, explicit profile saves and the default are stored under
 the Qt application config directory in `profiles-v1.json` using atomic file
 replacement. Drafts and Undo stay in memory. An invalid profile file blocks
-saving so its contents survive. The separate Ground-Master config path in
+saving so its contents survive. Restore a known-good file with the app closed
+and reopen to recover. The separate Ground-Master config path in
 inventory is informational. Qt leaves that file untouched.
 
 ## Build on Kubuntu with Plasma 6

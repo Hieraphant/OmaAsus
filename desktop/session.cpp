@@ -270,6 +270,12 @@ void Session::fitQuick()
     m_quick->resize(qMax(1, qMin(m_width, area.width() - 2 * gap)),
                     qMax(1, qMin(maxH, area.height() - 2 * gap)));
     Plasma::placeQuick(m_quick, m_edge, gap);
+    const QVariantMap bounds{{"width", m_quick->width()}, {"height", m_quick->height()},
+                             {"gap", gap}, {"screenW", area.width()}, {"screenH", area.height()}};
+    if (bounds != m_panelGeometry) {
+        m_panelGeometry = bounds;
+        emit panelGeometryChanged();
+    }
 }
 
 void Session::configureTray()

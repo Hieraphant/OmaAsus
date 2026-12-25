@@ -39,9 +39,10 @@ Card {
     }
     Note {
         visible: root.guide
-        text: "Run OmaAsus as your desktop user. Review the installation guide supplied with your build. " +
-              "Check the helper files and bus policy below, then choose Re-check to observe the next connection result. " +
-              "This build cannot install or start a helper."
+        text: "1. Run OmaAsus as your desktop user. Locate the guide and manual listed below.\n" +
+              "2. For manual installation, follow the matching build’s guide outside OmaAsus. Check the helper binary, polkit rules, system bus policy, service unit and activation file.\n" +
+              "3. Choose Re-check. Installed files do not establish a connection. Check the bus status separately.\n" +
+              "This build cannot install, start or call a writer. Simulation shows sample statuses."
     }
     Repeater {
         model: root.guide ? ["guide", "manual", "helper", "policy", "bus", "unit", "activation"] : []
@@ -63,5 +64,5 @@ Card {
             JadeButton { text: "Off"; enabled: false; implicitHeight: 28 }
         }
     }
-    Note { text: "Manual OS power mode on Dashboard stays independent of app profiles." }
+    Note { text: "Manual OS power mode on Quick Dashboard stays independent of app profiles." }
 }

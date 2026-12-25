@@ -25,7 +25,7 @@ ColumnLayout {
     }
     Note {
         visible: text.length > 0
-        text: root.field?.error ?? ""
+        text: R.problem(root.field)
         color: Jade.amber
         font.pixelSize: 11
     }

@@ -9,12 +9,12 @@ Card {
     id: root
     required property var session
     readonly property var draft: session.book.drafts.power ?? ({})
-    readonly property bool valid: Req.power.every(f => Req.validPower(draft[f[0]], f[2]))
+    readonly property bool valid: Req.power.every(f => !session.book.powerError(f[0], String(draft[f[0]] ?? "")))
     title: "Power & thermal limits"
     subtitle: "LIMIT is the reported setting. VALUE is the live reading. Blank leaves a setting unchanged."
     Actions {
         session: root.session; group: "power"; extraLoad: true; clearLabel: "Clear draft"
-        valid: root.valid && Object.keys(root.draft).length > 0
+        valid: root.valid && Object.keys(root.session.book.pending.power ?? {}).length > 0
     }
     Note { text: "RyzenAdj behavior · No readback" }
     Choice {
@@ -57,7 +57,8 @@ Card {
                         caption: tile.modelData[1] + " (" + tile.unit + ")"
                         placeholderText: "—"
                         value: String(root.draft[tile.key] ?? "")
-                        invalid: !Req.validPower(value, tile.unit)
+                        readonly property string error: root.session.book.powerError(tile.key, value)
+                        invalid: !!error
                         onEdited: v => root.session.book.edit("power", tile.key, v)
                     }
                     Note {
@@ -69,8 +70,26 @@ Card {
                         color: tile.actual?.stale ? Jade.amber : Jade.mint; font.pixelSize: 11
                     }
                     Note {
-                        text: field.invalid ? (tile.unit === "W" || tile.unit === "A" ? "Use up to 3 decimals" : "Whole number required")
-                            : tile.limit?.error || tile.actual?.error || ""
+                        visible: text.length > 0
+                        color: Jade.amber; font.pixelSize: 11
+                        text: tile.key === "prochot" ? "" : R.problem(tile.limit)
+                             || (tile.single ? "" : R.problem(tile.actual))
+                    }
+                    Note {
+                        visible: tile.key === "stapm_time"
+                        text: "May stay at 1 s while STT is active."
+                        font.pixelSize: 11
+                    }
+                    Note {
+                        readonly property var saved: root.session.book.current.power?.[tile.key]
+                        visible: saved !== undefined
+                        text: "Saved  " + (saved ?? "") + " " + tile.unit
+                        color: Jade.blue; font.pixelSize: 11
+                    }
+                    Note {
+                        text: field.error || (tile.single && tile.key === "prochot" ? "" :
+                                R.problem(tile.limit) || (tile.single ? "" : R.problem(tile.actual)))
+                        objectName: "validation-" + tile.key
                         visible: text.length > 0
                         color: Jade.amber; font.pixelSize: 11
                     }
@@ -78,4 +97,5 @@ Card {
             }
         }
     }
+    SavedRows { book: root.session.book; group: "power" }
 }

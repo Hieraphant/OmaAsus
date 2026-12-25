@@ -30,6 +30,7 @@ class Session final : public QObject {
     Q_PROPERTY(int edge READ edge WRITE setEdge NOTIFY layoutChanged)
     Q_PROPERTY(int panelWidth READ panelWidth WRITE setPanelWidth NOTIFY layoutChanged)
     Q_PROPERTY(int panelHeight READ panelHeight WRITE setPanelHeight NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantMap panelGeometry MEMBER m_panelGeometry NOTIFY panelGeometryChanged)
     Q_PROPERTY(int margin READ margin WRITE setMargin NOTIFY layoutChanged)
     Q_PROPERTY(int alpha READ alpha WRITE setAlpha NOTIFY layoutChanged)
     Q_PROPERTY(bool placementAvailable READ placementAvailable CONSTANT)
@@ -92,6 +93,7 @@ signals:
     void routesChanged();
     void settingsChanged();
     void layoutChanged();
+    void panelGeometryChanged();
     void shortcutChanged();
     void trayChanged();
 
@@ -110,6 +112,7 @@ private:
     Profiles m_book;
     QString m_preview, m_startMode;
     int m_rate = 2;
+    QVariantMap m_panelGeometry;
     int m_edge = 2, m_width = 560, m_height = 1040, m_margin = 16, m_alpha = 97;
     QTimer m_display;
     QVariantMap m_readings, m_report, m_traces, m_routes;

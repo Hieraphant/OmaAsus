@@ -8,7 +8,7 @@ ColumnLayout {
     required property int page
     required property bool compact
     required property var session
-    spacing: 14
+    spacing: compact ? 7 : 14
     RowLayout {
         Layout.fillWidth: true
         Note {
@@ -18,23 +18,23 @@ ColumnLayout {
         JadeButton {
             visible: root.page === 2 || root.page === 4
             objectName: "refresh"
-            text: "Refresh"
+            text: root.page === 2 ? "Refresh both" : "Refresh"
             onClicked: root.session.refresh(root.page)
         }
     }
     Note {
-        text: (root.session.book.notice || "Drafts only · Active profile  " + root.session.profiles[root.session.profile])
-              + "  ·  Hardware actions inactive"
+        text: "Active profile  ·  " + root.session.profiles[root.session.profile] + "   ·   Hardware actions inactive"
+              + (root.session.book.notice ? "\n" + root.session.book.notice : "")
         font.pixelSize: 12
     }
     Loader {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         sourceComponent: [null, cpu, graphics, cooling, platform][root.page] ?? null
-        Component { id: cpu; Processor { session: root.session } }
-        Component { id: graphics; Graphics { session: root.session } }
-        Component { id: cooling; Cooling { session: root.session } }
-        Component { id: platform; Asus { session: root.session } }
+        Component { id: cpu; Processor { session: root.session; compact: root.compact } }
+        Component { id: graphics; Graphics { session: root.session; compact: root.compact } }
+        Component { id: cooling; Cooling { session: root.session; compact: root.compact } }
+        Component { id: platform; Asus { session: root.session; compact: root.compact } }
     }
     Sections {
         Layout.fillWidth: true

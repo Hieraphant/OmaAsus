@@ -9,6 +9,7 @@ Rectangle {
     property string title
     property string subtitle
     property color accent: Jade.mint
+    property int gap: 10
     property int pad: width < 400 ? 13 : 17
     Layout.fillWidth: true
     Layout.preferredWidth: 1
@@ -22,7 +23,7 @@ Rectangle {
         x: card.pad
         y: card.pad
         width: Math.max(0, card.width - card.pad * 2)
-        spacing: 10
+        spacing: card.gap
         RowLayout {
             visible: card.title.length > 0
             Layout.fillWidth: true

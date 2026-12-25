@@ -7,6 +7,7 @@ import "Requests.js" as Req
 GridLayout {
     id: root
     required property var session
+    property bool compact: false
     readonly property var book: session.book
     readonly property var r: session.readings
     property int channel: 0
@@ -15,77 +16,90 @@ GridLayout {
     readonly property var readback: Req.fanPoints(r, group)
     readonly property var points: draft.curve ?? readback
     readonly property var mode: draft.mode ?? Req.fresh(r[group+".mode"])
-    property var previous: []
-    function saveCurve(p) {
-        if (p.length !== 8) return
-        previous = points
-        book.edit(group,"mode","Custom (1)")
-        book.edit(group,"curve",p)
-        book.save(group)
-    }
+    readonly property bool editing: draft.mode === "Custom (1)"
     readonly property int activeProfile: session.profile
-    onActiveProfileChanged: { previous = []; chart.stop() }
+    onActiveProfileChanged: chart.stop()
+    onEditingChanged: if (!editing) chart.stop()
     Layout.fillWidth: true
     columns: width >= 810 ? 2 : 1
-    columnSpacing: 14; rowSpacing: 14
+    columnSpacing: 14; rowSpacing: root.compact ? 8 : 14
     ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredWidth: 315
         Layout.alignment: Qt.AlignTop
         spacing: 14
         Card {
+            pad: root.compact ? 10 : 16
+            gap: root.compact ? 6 : 10
             title: "Fan selection"
             Choice {
                 objectName: "fan"
                 Layout.fillWidth: true; labels: ["CPU fan","GPU fan"]; selection: root.channel
-                onChosen: i => { chart.stop(); root.previous = []; root.channel = i }
+                onChosen: i => { chart.stop(); root.channel = i }
             }
-            Metric { readings: root.r; fieldKey: "fan.table"; label: "Active ASUS table" }
-            Metric { readings: root.r; fieldKey: root.group + ".mode"; label: "Firmware control" }
-            Note {
-                text: "Saved in " + root.book.names[root.book.active] + "  ·  " +
-                    (root.book.current[root.group]?.mode ?? "Unmanaged")
+            GridLayout {
+                Layout.fillWidth: true
+                columns: root.compact ? 2 : 1
+                Metric { readings: root.r; fieldKey: "fan.table"; label: "Active ASUS table" }
+                Metric { readings: root.r; fieldKey: root.group + ".mode"; label: "Firmware control" }
             }
         }
         Card {
+            pad: root.compact ? 10 : 16
+            gap: root.compact ? 6 : 10
             title: "Live fan speeds"
-            Repeater {
-                model: ["fan.cpu.rpm","fan.gpu.rpm"]
-                ColumnLayout {
-                    id: fan
-                    required property string modelData
-                    Layout.fillWidth: true
-                    Metric {
-                        readings: root.r; fieldKey: fan.modelData
-                        label: fan.modelData === "fan.cpu.rpm" ? "CPU fan 1" : "GPU fan 2"
+            GridLayout {
+                Layout.fillWidth: true
+                columns: root.compact ? 2 : 1
+                columnSpacing: 12
+                Repeater {
+                    model: ["fan.cpu.rpm","fan.gpu.rpm"]
+                    ColumnLayout {
+                        id: fan
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Metric {
+                            readings: root.r; fieldKey: fan.modelData
+                            label: fan.modelData === "fan.cpu.rpm" ? "CPU fan 1" : "GPU fan 2"
+                        }
+                        Meter { Layout.fillWidth: true; field: root.r[fan.modelData] }
                     }
-                    Meter { Layout.fillWidth: true; field: root.r[fan.modelData] }
                 }
             }
         }
     }
     Card {
+        pad: root.compact ? 10 : 16
+        gap: root.compact ? 6 : 10
         Layout.preferredWidth: 720
         title: (root.channel ? "GPU" : "CPU") + " fan curve"
-        subtitle: "Temperature in °C and fan duty in %. Saving changes only the local profile."
+        subtitle: root.editing ? "Temperature in °C and duty in %. Edits save locally." : ""
         Choice {
             objectName: "fan-mode"
             Layout.fillWidth: true; labels: ["Auto (2)","Custom (1)"]
             selection: labels.indexOf(root.mode)
             onChosen: i => {
-                root.book.edit(root.group,"mode",labels[i])
-                if (i && root.points.length === 8) root.book.edit(root.group,"curve",root.points)
-                if (!i) root.book.edit(root.group,"curve","")
-                if (!i || root.points.length === 8) root.book.save(root.group)
+                chart.stop()
+                root.book.selectFanMode(root.group, i === 1, root.readback)
             }
         }
+        Note {
+            visible: !root.editing
+            text: root.mode === "Auto (2)" ? "Firmware controls this fan. Select Custom to edit its curve."
+                : "Select Custom to start editing this fan."
+        }
         Curve {
+            visible: root.editing
+            enabled: root.editing
+            compact: root.compact
             id: chart
             points: root.points
-            onFinished: curve => root.saveCurve(curve)
+            onFinished: curve => { if (root.editing) root.book.setCurve(root.group, curve) }
         }
-        Note { text: "Presets · Saved on selection" }
+        Note { visible: root.editing; text: "Presets · Saved on selection" }
         Flow {
+            enabled: root.editing
+            visible: root.editing
             Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 6
             Repeater {
                 model: ["Silent","Balanced","Performance"]
@@ -94,18 +108,20 @@ GridLayout {
                     required property string modelData
                     objectName: "preset-" + index
                     text: modelData
-                    onClicked: root.saveCurve(Req.preset(index))
+                    onClicked: root.book.setCurve(root.group, Req.preset(index))
                 }
             }
             JadeButton {
                 text: "Undo"
-                enabled: root.previous.length === 8
-                onClicked: { root.saveCurve(root.previous); root.previous = [] }
+                objectName: "undo-curve"
+                enabled: root.book.curveUndo[root.group] !== undefined
+                onClicked: root.book.setCurve(root.group, [], true)
             }
         }
         Note {
             text: "Firmware update inactive. The current table and OS power mode are unchanged."
             color: Jade.amber
         }
+        SavedRows { book: root.book; group: root.group }
     }
 }

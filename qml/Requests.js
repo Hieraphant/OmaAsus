@@ -17,13 +17,6 @@ const power = [
 function fresh(field) {
     return field && !field.stale && !field.error ? field.value : undefined
 }
-function validPower(text, unit) {
-    if (!text) return true
-    const scaled = unit === "A" || unit === "W"
-    const fraction = (String(text).split(".")[1] ?? "").replace(/0+$/, "")
-    return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && fraction.length <= (scaled ? 3 : 0)
-        && Math.round(Number(text) * (scaled ? 1000 : 1)) < 4294967295
-}
 function capError(readings, text) {
     const lo = fresh(readings["rx.cap_min"]), hi = fresh(readings["rx.cap_max"])
     if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi < lo || Math.ceil(lo) > Math.floor(hi))
@@ -37,7 +30,7 @@ function savedRows(groups) {
     const rows = []
     for (const group of Object.keys(groups)) {
         for (const key of Object.keys(groups[group])) {
-            if (group.startsWith("fan.") && key === "mode" && groups[group].curve) continue
+            if (group.startsWith("fan.") && groups[group].curve && key === "mode") continue
             const value = groups[group][key]
             const tile = power.find(t => t[0] === key)
             let name = ({min:"Floor",max:"Ceiling",epp:"EPP",smt:"SMT",cap:"Power cap"})[key]
@@ -46,7 +39,7 @@ function savedRows(groups) {
             if (tile) { name = tile[1]; display += " " + tile[2] }
             if (key === "min" || key === "max") display += " MHz"
             if (key === "cap") display += " W"
-            if (key === "curve") display = value.map(p => p[0] + "° / " + p[1] + "%").join("  ·  ")
+            if (key === "curve") display = (groups[group].mode === "Auto (2)" ? "Auto · Stored custom curve · " : "Custom · ") + value.map(p => p[0] + "° / " + p[1] + "%").join("  ·  ")
             if (key === "boost" || key === "smt") display = Number(value) ? "On" : "Off"
             if (group === "keyboard") {
                 const labels = {effect:{0:"Off",1:"Breathing",10:"Strobing"},speed:["Slow","Medium","Fast"],

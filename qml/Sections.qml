@@ -14,24 +14,8 @@ ColumnLayout {
     property bool sources: false
     onPageChanged: sources = false
     readonly property string route: compact && page === 0 ? "quick" : String(page)
-    property var summaryKeys: []
     readonly property var readings: session.readings
-    // Keep failed card readings in the detail list so the reason is visible
-    // even before Sources is opened. A stable key list avoids delegate churn.
-    readonly property string failedCards: summaryKeys.filter(
-        key => readings[key]?.error || readings[key]?.stale).join(",")
-    readonly property var groups: {
-        const all = session.routes[route] ?? []
-        if (page > 0 && page < 5 && !sources) return []
-        if (sources || !summaryKeys.length) return all
-        const failures = failedCards.split(",")
-        const result = []
-        for (const group of all) {
-            const keys = group.keys.filter(key => !summaryKeys.includes(key) || failures.includes(key))
-            if (keys.length) result.push({name: group.name, keys})
-        }
-        return result
-    }
+    readonly property var groups: sources || (page === 5 && !compact) ? session.routes[route] ?? [] : []
     readonly property bool narrow: width < 690
     spacing: 12
 
@@ -40,7 +24,7 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: root.page === 1 ? Readings.reportAge(root.session.report)
-                                 : "Sensor readings"
+                        : root.page === 5 ? "System inventory" : "Sensor readings"
             color: root.page === 1 && root.session.report.apuStale ? Jade.amber : Jade.muted
             font.pixelSize: 13
             wrapMode: Text.Wrap

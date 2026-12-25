@@ -55,7 +55,7 @@ function(add_surface target main)
         qml/Card.qml qml/Note.qml qml/Metric.qml qml/Actions.qml qml/Pick.qml qml/Input.qml
         qml/Requests.js qml/Processor.qml qml/Power.qml qml/Graphics.qml
         qml/Cooling.qml qml/Curve.qml qml/Asus.qml
-        qml/Setup.qml qml/ProfilePanel.qml qml/Settings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
+        qml/Setup.qml qml/SavedRows.qml qml/ProfilePanel.qml qml/Settings.qml qml/QuickSettings.qml qml/DevicePage.qml qml/Sections.qml qml/Meter.qml
         resources/omaasus.svg resources/dashboard.svg resources/processor.svg
         resources/graphics.svg resources/cooling.svg resources/asus.svg
         resources/settings.svg resources/quick.svg resources/expand.svg resources/close.svg)
@@ -63,6 +63,9 @@ endfunction()
 add_surface(omaasus-qt desktop/main.cpp)
 if(BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    add_executable(profiles-test tests/profiles.cpp)
+    target_link_libraries(profiles-test PRIVATE harness Qt6::Test)
+    add_test(NAME profiles COMMAND profiles-test)
     add_surface(harness-test tests/smoke.cpp)
     target_link_libraries(harness-test PRIVATE Qt6::Test)
     # The workload drives the same entry point as the release. The driver

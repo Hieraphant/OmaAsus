@@ -40,3 +40,13 @@ function label(field, unknown) {
     const unit = field.unit === "rpm" ? "RPM" : field.unit
     return number(field.value) + (unit ? " " + unit : "")
 }
+
+function problem(field) {
+    if (!field) return "Waiting for a sample."
+    if (field.stale) return "Stale · Waiting for a fresh reading."
+    if (!field.error) return ""
+    if (/suspend|sleep/i.test(field.error)) return "GPU asleep · No active reading."
+    if (/permission denied|access denied/i.test(field.error)) return "Reading not permitted."
+    if (/no such file|not found|not present/i.test(field.error)) return "Sensor or interface unavailable."
+    return field.error
+}

@@ -11,16 +11,48 @@ ColumnLayout {
     required property bool compact
     readonly property var reading: session.readings
     readonly property bool narrow: width < 725
-    readonly property var lightMax: Req.fresh(reading["keyboard.max_brightness"])
-    spacing: narrow ? 12 : 18
-    RowLayout {
+    readonly property int pad: compact ? 9 : 15
+    readonly property var aux: {
+        const keys = []
+        for (const section of session.routes[compact ? "quick" : "0"] ?? [])
+            for (const key of section.keys)
+                if (key.startsWith("aux.")) keys.push(key)
+        return keys
+    }
+    spacing: compact ? 7 : 14
+
+    component Datum: ColumnLayout {
+        id: datum
+        required property string key
+        property string caption
+        property color tint: Jade.text
+        property int pixels: root.compact ? 14 : 17
+        property string prefix: "summary-"
         Layout.fillWidth: true
-        Text {
+        Layout.preferredWidth: 1
+        spacing: 2
+        Note { text: datum.caption; visible: text.length > 0; font.pixelSize: 12 }
+        Note {
+            objectName: datum.prefix + datum.key
+            text: Readings.label(root.reading[datum.key])
+            color: datum.tint
+            font.pixelSize: datum.pixels
+            font.weight: Font.Medium
+        }
+        Note {
+            objectName: "error-" + datum.key
+            text: Readings.problem(root.reading[datum.key])
+            visible: text.length > 0
+            font.pixelSize: 11
+            color: Jade.amber
+        }
+    }
+    RowLayout {
+        Note {
             text: "Dashboard"
-            font.pixelSize: root.narrow ? 21 : 26
+            font.pixelSize: root.compact ? 17 : 26
             font.weight: Font.DemiBold
             color: Jade.text
-            Layout.fillWidth: true
         }
         Text {
             objectName: "streamRate"
@@ -29,17 +61,18 @@ ColumnLayout {
             color: Jade.muted
         }
     }
-
     GridLayout {
         columns: root.narrow ? 1 : 2
         columnSpacing: 16
-        rowSpacing: 12
+        rowSpacing: root.spacing
         Layout.fillWidth: true
         Card {
             Layout.fillHeight: true
             Layout.preferredWidth: 390
             Layout.minimumWidth: root.narrow ? 0 : 306
-            title: "App profile"
+            title: root.compact ? "" : "App profile"
+            pad: root.pad
+            gap: root.compact ? 4 : 10
             Choice {
                 objectName: "profile"
                 Layout.fillWidth: true
@@ -55,191 +88,160 @@ ColumnLayout {
                 onActivated: i => root.session.profile = i
             }
             RowLayout {
-                Layout.fillWidth: true
                 Note { text: "Last apply  ·  None" }
-                JadeButton { text: "Retry"; objectName: "retry"; enabled: false; implicitHeight: 27 }
+                JadeButton { text: "Retry"; objectName: "retry"; enabled: false; implicitHeight: 25 }
             }
-            Rectangle { color: Jade.line; Layout.fillWidth: true; implicitHeight: 1 }
-            Note { text: "OS power mode  ·  Manual actions inactive" }
+            Note { text: "OS power mode  ·  Manual actions inactive"; visible: root.compact; font.pixelSize: 12 }
             Choice {
+                visible: root.compact
                 objectName: "os-mode"
                 Layout.fillWidth: true
                 labels: ["Power saver", "Balanced", "Performance"]
                 selection: -1
                 enabled: false
             }
-            RangeRow {
-                objectName: "brightness"
-                Layout.fillWidth: true
-                label: "Brightness draft"
-                low: 0; high: root.lightMax ?? 3
-                valueLabel: current < 0 || root.lightMax === undefined ? "Unknown" : current + " / " + high
-                current: root.session.brightness
-                enabled: root.lightMax !== undefined
-                onAdjusted: value => root.session.brightness = value
+            RowLayout {
+                visible: root.compact
+                Text { text: "Keyboard"; color: Jade.muted; font.pixelSize: 12 }
+                Choice {
+                    objectName: "brightness"
+                    Layout.fillWidth: true
+                    labels: ["Off", "Low", "Med", "High"]
+                    selection: root.session.brightness
+                    enabled: Req.fresh(root.reading["keyboard.max_brightness"]) === 3
+                    onChosen: i => root.session.brightness = i
+                }
+            }
+            Note {
+                text: Readings.problem(root.reading["keyboard.max_brightness"])
+                      || Readings.problem(root.reading["keyboard.brightness"])
+                visible: root.compact && text.length > 0
+                color: Jade.amber
+                font.pixelSize: 11
             }
         }
         History {
             objectName: "thermalHistory"
             session: root.session
+            compact: root.compact
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredWidth: 540
         }
     }
-    GridLayout {
-        columns: width < 482 ? 1 : 2
-        columnSpacing: 14
-        rowSpacing: 12
-        Layout.fillWidth: true
-        Repeater {
-            model: [
-                {title: "Processor", load: "cpu.load", clock: "cpu.fastest", fan: "fan.cpu.rpm", tint: Jade.mint},
-                {title: "RX 7700S", load: "rx.busy", clock: "rx.sclk", fan: "fan.gpu.rpm", tint: Jade.amber}
-            ]
-            Rectangle {
-                id: metric
-                required property var modelData
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                Layout.fillHeight: true
-                implicitHeight: activity.implicitHeight + 32
-                radius: 10
-                color: Jade.panel
-                border.color: Jade.line
-                ColumnLayout {
-                    id: activity
-                    width: parent.width - 32
-                    x: 16
-                    y: 16
-                    spacing: 9
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            text: metric.modelData.title
-                            font.pixelSize: metric.width < 320 ? 14 : 16
-                            elide: Text.ElideRight
-                            font.weight: Font.DemiBold
-                            Layout.fillWidth: true
-                            color: Jade.text
-                        }
-                        Text {
-                            objectName: "summary-" + metric.modelData.load
-                            text: Readings.label(root.reading[metric.modelData.load])
-                            color: metric.modelData.tint
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                        }
-                    }
-                    Trend {
-                        objectName: "load-" + metric.modelData.load
-                        samples: root.session.traces[metric.modelData.load] ?? []
-                        tint: metric.modelData.tint
-                    }
-                    Text {
-                        objectName: "summary-" + metric.modelData.clock
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: (metric.modelData.clock === "cpu.fastest" ? "Fastest core  " : "SCLK  ")
-                              + Readings.label(root.reading[metric.modelData.clock])
-                        color: Jade.muted
-                        font.pixelSize: 13
-                    }
-                    Text {
-                        objectName: "summary-" + metric.modelData.fan
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: (metric.modelData.fan === "fan.cpu.rpm" ? "CPU fan  " : "GPU fan  ")
-                              + Readings.label(root.reading[metric.modelData.fan])
-                        color: Jade.text
-                        font.pixelSize: 14
-                    }
-                    Meter {
-                        Layout.fillWidth: true
-                        field: root.reading[metric.modelData.fan]
-                        tint: metric.modelData.tint
-                    }
+    Card {
+        pad: root.pad
+        gap: 6
+        GridLayout {
+            columns: 3
+            columnSpacing: root.compact ? 6 : 16
+            rowSpacing: 5
+            Layout.fillWidth: true
+            Repeater {
+                model: [
+                    ["CPU core", "apu.core.value"], ["APU skin", "apu.skin_apu.value"], ["dGPU skin", "apu.skin_dgpu.value"],
+                    ["Native package", "cpu.package"], ["APU PPT", "apu.apu.value"], ["RX draw", "rx.power"]
+                ]
+                Datum {
+                    required property var modelData
+                    caption: modelData[0]
+                    key: modelData[1]
                 }
             }
         }
+        RowLayout {
+            Note {
+                objectName: "summary-apu.stapm.limit"
+                text: "STAPM limit  " + Readings.label(root.reading["apu.stapm.limit"])
+                font.pixelSize: 12
+            }
+            Note {
+                text: Readings.reportAge(root.session.report)
+                horizontalAlignment: Text.AlignRight
+                color: root.session.report.apuStale ? Jade.amber : Jade.muted
+                font.pixelSize: 12
+            }
+        }
     }
-    GridLayout {
-        Layout.fillWidth: true
-        columns: root.narrow ? 1 : 2
-        columnSpacing: 16
-        rowSpacing: 12
-        Rectangle {
-            radius: 10
-            color: Jade.panel
-            border.color: Jade.line
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-            Layout.fillHeight: true
-            implicitHeight: pairs.implicitHeight + 32
-            ColumnLayout {
-                id: pairs
-                x: 16
-                y: 16
-                width: parent.width - 32
-                spacing: 12
-                Repeater {
-                    model: [
-                        ["CPU core", "apu.core.value", "Native package", "cpu.package"],
-                        ["APU skin", "apu.skin_apu.value", "APU PPT", "apu.apu.value"],
-                        ["dGPU skin", "apu.skin_dgpu.value", "RX draw", "rx.power"]
-                    ]
-                    RowLayout {
-                        id: pair
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: 10
-                        Repeater {
-                            model: [0, 2]
-                            ColumnLayout {
-                                id: datum
-                                required property int modelData
-                                readonly property string key: pair.modelData[modelData + 1]
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                spacing: 3
-                                Text {
-                                    text: pair.modelData[datum.modelData]
-                                    color: Jade.muted
-                                    font.pixelSize: 12
-                                }
-                                Text {
-                                    objectName: "summary-" + datum.key
-                                    text: Readings.label(root.reading[datum.key])
-                                    color: root.reading[datum.key]?.stale ? Jade.amber : Jade.text
-                                    font.pixelSize: 17
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-                    }
+    RowLayout {
+        spacing: root.spacing
+        Repeater {
+            model: [
+                ["CPU load", "cpu.load", "cpu.fastest", Jade.mint],
+                ["RX load", "rx.busy", "rx.sclk", Jade.amber]
+            ]
+            Card {
+                id: load
+                required property var modelData
+                Layout.fillHeight: true
+                pad: root.pad
+                gap: 5
+                Datum { caption: load.modelData[0]; key: load.modelData[1]; tint: load.modelData[3] }
+                Trend {
+                    objectName: "load-" + load.modelData[1]
+                    samples: root.session.traces[load.modelData[1]] ?? []
+                    tint: load.modelData[3]
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 28
                 }
-                Text {
-                    Layout.fillWidth: true
-                    objectName: "summary-apu.stapm.limit"
-                    text: "STAPM limit  " + Readings.label(root.reading["apu.stapm.limit"])
-                    color: Jade.muted
-                    font.pixelSize: 13
-                    wrapMode: Text.Wrap
-                }
-                Note {
-                    text: Readings.reportAge(root.session.report)
-                    color: root.session.report.apuStale ? Jade.amber : Jade.muted
+                Datum {
+                    key: load.modelData[2]
+                    caption: key === "cpu.fastest" ? "Fastest core" : "SCLK"
+                    pixels: 13
                 }
             }
         }
         History {
             objectName: "fastHistory"
             session: root.session
+            compact: root.compact
             power: true
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             Layout.fillHeight: true
+        }
+    }
+    GridLayout {
+        columns: width < 450 ? 1 : 2
+        columnSpacing: root.spacing
+        rowSpacing: root.spacing
+        Layout.fillWidth: true
+        Card {
+            title: root.compact ? "" : "Fans"
+            pad: root.pad
+            gap: 5
+            Layout.fillHeight: true
+            RowLayout {
+                Repeater {
+                    model: ["fan.cpu.rpm", "fan.gpu.rpm"]
+                    ColumnLayout {
+                        id: fan
+                        required property string modelData
+                        Datum { key: fan.modelData; caption: key === "fan.cpu.rpm" ? "CPU fan" : "GPU fan" }
+                        Meter {
+                            Layout.fillWidth: true
+                            field: root.reading[fan.modelData]
+                            tint: fan.modelData === "fan.cpu.rpm" ? Jade.mint : Jade.amber
+                        }
+                    }
+                }
+            }
+        }
+        Card {
+            title: "Other temperatures"
+            pad: root.pad
+            gap: 4
+            Layout.fillHeight: true
+            Note { text: "No additional sensors"; visible: root.aux.length === 0 }
+            Repeater {
+                model: root.aux
+                RowLayout {
+                    id: sensor
+                    required property string modelData
+                    Note { text: root.reading[sensor.modelData]?.label ?? sensor.modelData; font.pixelSize: 12 }
+                    Datum { key: sensor.modelData; prefix: "field-"; pixels: 13 }
+                }
+            }
         }
     }
     Sections {
@@ -247,10 +249,5 @@ ColumnLayout {
         page: 0
         compact: root.compact
         session: root.session
-        summaryKeys: [
-            "cpu.tctl", "igpu.edge", "rx.edge", "cpu.load", "cpu.fastest", "rx.busy", "rx.sclk",
-            "fan.cpu.rpm", "fan.gpu.rpm", "apu.core.value", "cpu.package", "apu.skin_apu.value",
-            "apu.apu.value", "apu.skin_dgpu.value", "rx.power", "apu.stapm.limit", "apu.fast.value"
-        ]
     }
 }

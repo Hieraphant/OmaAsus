@@ -106,6 +106,10 @@ home and no system bus or D-Bus service activation. Both runs use
   that the same PID showed main and the 560 × 768 Quick at (704, 16).
 - `Desktop::pages()` passes after clicking each tab in both windows, waiting
   for frame swaps, checking a page-specific control and grabbing each window.
+- `Desktop::savedState()` uses session-only simulated settings. It checks a
+  partial power save, independent RX mode and cap saves, Auto gating and a
+  single shared undo after editing a curve in both windows. It invokes the
+  QML button handlers for controls outside the short test viewport.
 - KGlobalAccel ready, registration, cancellation, rejected conflict,
   local action, service-delivered toggle and clear. No skipped Qt cases.
 - One D-Bus owner through four repeat launches. StatusNotifier registration,

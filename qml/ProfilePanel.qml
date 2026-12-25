@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "."
-import "Requests.js" as Req
 
 Card {
     id: root
@@ -10,7 +9,6 @@ Card {
     readonly property int index: book.selected
     readonly property string name: book.names[index] ?? ""
     readonly property bool custom: index >= 3
-    readonly property var rows: Req.savedRows(book.saved)
     property bool confirm: false
     onNameChanged: confirm = false
     title: "App profiles"
@@ -84,48 +82,9 @@ Card {
     Note {
         text: root.book.notice || "Activation selects the local profile. Hardware actions are inactive."
     }
-    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Jade.line }
+    SavedRows { book: root.book; manage: true }
     Note {
-        text: "Saved settings  ·  " + root.name
-        color: Jade.text; font.weight: Font.DemiBold; font.pixelSize: 15
-    }
-    Note { text: "No saved overrides"; visible: !root.rows.length }
-    Repeater {
-        model: root.rows
-        RowLayout {
-            id: row
-            required property var modelData
-            Layout.fillWidth: true
-            ColumnLayout {
-                Layout.fillWidth: true
-                Note { text: row.modelData.name }
-                Note { text: row.modelData.display; color: Jade.text }
-            }
-            JadeButton {
-                text: "Clear"
-                objectName: "clear-" + row.modelData.group + "-" + row.modelData.key
-                onClicked: root.book.clear(row.modelData.group, row.modelData.key)
-            }
-        }
-    }
-    Flow {
-        Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 6
-        JadeButton {
-            text: "Clear profile settings"
-            objectName: "clear-profile"
-            enabled: root.rows.length > 0
-            onClicked: root.book.clear("", "")
-        }
-        JadeButton {
-            text: "Undo"
-            objectName: "undo-profile"
-            enabled: root.book.canUndo
-            onClicked: root.book.undo()
-        }
-    }
-    Note {
-        text: root.book.path ? "Local profiles  ·  " + root.book.path
-                             : "Simulation and fixture profiles last until you quit."
-        font.pixelSize: 12
+        text: root.book.path ? "Qt profiles  ·  " + root.book.path
+                             : "Session only  ·  profiles-v1.json is unused in simulation and fixtures."
     }
 }

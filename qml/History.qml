@@ -7,7 +7,9 @@ import "Readings.js" as Readings
 Rectangle {
     id: root
     required property var session
+    property bool compact: false
     readonly property bool tight: width < 460
+    readonly property bool mini: power && width < 154
     property bool processor: false
     property bool power: false
     readonly property var channels: {
@@ -40,14 +42,14 @@ Rectangle {
     readonly property real tick: 10 * Math.ceil((bounds.high - bounds.low) / 70)
     readonly property real axisLow: tick * Math.floor(bounds.low / tick)
     readonly property real axisHigh: tick * Math.ceil(bounds.high / tick)
-    implicitHeight: power || processor ? 220 : tight ? 230 : 296
+    implicitHeight: compact ? 142 : processor ? 185 : power ? 144 : 192
     radius: 10
     color: Jade.panel
     border.color: Jade.line
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.tight ? 14 : 20
-        spacing: 14
+        anchors.margins: root.compact ? 9 : 14
+        spacing: root.compact ? 4 : 8
         Row {
             Layout.fillWidth: true
             spacing: 0
@@ -66,7 +68,8 @@ Rectangle {
                             color: seriesLabel.modelData.tint
                         }
                         Text {
-                            text: seriesLabel.modelData.label
+                            objectName: "legend-" + seriesLabel.modelData.key
+                            text: root.mini ? "PPT fast" : seriesLabel.modelData.label
                             font.pixelSize: root.tight ? 11 : 13
                             color: Jade.muted
                         }
@@ -77,12 +80,21 @@ Rectangle {
                         Layout.fillWidth: true
                         minimumPixelSize: 10
                         fontSizeMode: Text.HorizontalFit
-                        font.pixelSize: root.tight ? 21 : 28
+                        font.pixelSize: root.compact ? 17 : root.tight ? 21 : 25
                         font.weight: Font.DemiBold
                         color: seriesLabel.modelData.tint
                     }
                 }
             }
+        }
+        Note {
+            text: root.channels.map(c => {
+                const issue = Readings.problem(root.session.readings[c.key])
+                return issue ? c.label + " · " + issue : ""
+            }).filter(Boolean).join("  ")
+            visible: text.length > 0
+            color: Jade.amber
+            font.pixelSize: 11
         }
         Canvas {
             id: plot
@@ -90,6 +102,9 @@ Rectangle {
             Layout.fillHeight: true
             property var points: root.samples
             onPointsChanged: requestPaint()
+            onAvailableChanged: if (available) requestPaint()
+            onCanvasSizeChanged: requestPaint()
+            Component.onCompleted: Qt.callLater(requestPaint)
             onVisibleChanged: if (visible) requestPaint()
             onPaint: {
                 const ctx = getContext("2d")
@@ -112,8 +127,15 @@ Rectangle {
                     ctx.stroke()
                 }
                 const seconds = (end - start) / 1000
-                if (seconds > 0) ctx.fillText("−" + seconds.toFixed(seconds < 10 ? 1 : 0) + " s", left, height - 1)
-                ctx.fillText("Latest", w - 37, height - 1)
+                // At 360 px the PPT card is barely 100 px wide. Use the full
+                // baseline for time labels and keep the unit on the y axis.
+                const age = "−" + seconds.toFixed(seconds < 10 ? 1 : 0) + " s"
+                const origin = root.mini ? 0 : left
+                const endLabel = w < 102 ? "Now" : "Latest"
+                const labelX = w - Math.ceil(ctx.measureText(endLabel).width)
+                if (seconds > 0 && origin + ctx.measureText(age).width + 3 <= labelX)
+                    ctx.fillText(age, origin, height - 1)
+                ctx.fillText(endLabel, labelX, height - 1)
                 ctx.lineWidth = 2
                 ctx.lineJoin = "round"
                 for (const series of root.channels) {

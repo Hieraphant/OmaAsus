@@ -7,6 +7,7 @@ import "Requests.js" as Req
 GridLayout {
     id: root
     required property var session
+    property bool compact: false
     readonly property var r: session.readings
     readonly property var book: session.book
     readonly property var lighting: book.drafts.keyboard ?? ({})
@@ -14,19 +15,37 @@ GridLayout {
     Layout.fillWidth: true
     columns: width >= 830 ? 2 : 1
     columnSpacing: 14
-    rowSpacing: 14
+    rowSpacing: root.compact ? 8 : 14
     Card {
+        pad: root.compact ? 10 : 16
+        gap: root.compact ? 6 : 10
         title: "ASUS platform"
         Metric { readings: root.r; fieldKey: "asus.gpu_mode"; label: "GPU Mode · Confirmed" }
         Choice {
             Layout.fillWidth: true
+            id: modeChoice
             objectName: "gpuMode"
             labels: ["Integrated", "Hybrid", "Ultimate"]
             selection: labels.indexOf(Req.fresh(root.r["asus.gpu_mode"]))
             enabled: selection >= 0
             onChosen: i => root.session.previewMode(i)
         }
-        Note { text: "Select a target to preview its steps. The highlight follows firmware readback." }
+        GridLayout {
+            Layout.fillWidth: true; columns: 3
+            Repeater {
+                model: ["Radeon 680M", "680M + RX 7700S", "RX 7700S"]
+                Note {
+                    required property string modelData
+                    horizontalAlignment: Text.AlignHCenter
+                    text: modelData; font.pixelSize: 11
+                }
+            }
+        }
+        Note {
+            text: Req.fresh(root.r["asus.gpu_mode"]) && modeChoice.enabled
+                ? "Choose a target to preview the transition. The confirmed mode stays selected."
+                : "GPU Mode unavailable · Waiting for a valid firmware pair."
+        }
         Note {
             objectName: "transition"
             text: root.session.modePreview
@@ -47,6 +66,8 @@ GridLayout {
         }
     }
     Card {
+        pad: root.compact ? 10 : 16
+        gap: root.compact ? 6 : 10
         accent: Jade.blue
         title: "Keyboard lighting"
         subtitle: "Edit a local draft. Brightness and effect are independent."
@@ -66,6 +87,7 @@ GridLayout {
         }
         Metric { readings: root.r; fieldKey: "keyboard.effect"; label: "Current effect" }
         Choice {
+            id: effectChoice
             objectName: "effect"
             Layout.fillWidth: true; labels: ["Off","Breathing","Strobing"]
             selection: [0,1,10].indexOf(root.lighting.effect ?? Req.fresh(root.r["keyboard.effect"]))
@@ -73,25 +95,30 @@ GridLayout {
         }
         Metric { readings: root.r; fieldKey: "keyboard.speed"; label: "Current speed" }
         Choice {
+            id: speedChoice
             objectName: "speed"
             Layout.fillWidth: true; labels: ["Slow","Medium","Fast"]
             selection: root.lighting.speed ?? Req.fresh(root.r["keyboard.speed"]) ?? -1
             onChosen: i => root.book.edit("keyboard","speed",i)
         }
+        Note {
+            objectName: "lightingPreview"
+            color: Jade.blue
+            text: "Draft  ·  " + (["Off","Low","Med","High"][root.session.brightness] ?? "Unknown brightness")
+                + " brightness  ·  Effect " + (effectChoice.labels[effectChoice.selection] ?? "unspecified")
+                + "  ·  " + (speedChoice.labels[speedChoice.selection] ?? "Unknown speed")
+        }
+        Note { visible: effectChoice.selection === 0; text: "Effect Off stops animation. Brightness stays independent." }
         Flow {
             Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 6
             JadeButton {
                 text: "Save to profile"
                 objectName: "keyboard-save"
-                onClicked: {
-                    for (const key of ["brightness","effect","speed"]) {
-                        const value = Req.fresh(root.r["keyboard." + key])
-                        if (root.lighting[key] === undefined && value !== undefined) root.book.edit("keyboard",key,value)
-                    }
-                    root.book.save("keyboard")
-                }
+                enabled: !!root.book.pending.keyboard
+                onClicked: root.book.save("keyboard")
             }
             JadeButton { text: "Revert"; onClicked: root.book.reset("keyboard",true) }
         }
+        SavedRows { book: root.book; group: "keyboard" }
     }
 }

@@ -8,6 +8,8 @@ import "Requests.js" as Req
 GridLayout {
     id: root
     required property var session
+    property bool compact: false
+    readonly property var pending: book.pending.cpu ?? ({})
     readonly property var r: session.readings
     readonly property var book: session.book
     readonly property var draft: book.drafts.cpu ?? ({})
@@ -22,7 +24,11 @@ GridLayout {
         const values = cores.map(id => Req.fresh(r[id + key]))
         return values.length && values.every(v => v === values[0]) ? values[0] : undefined
     }
-    function change(key, value) { book.edit("cpu", key, value) }
+    function change(key, value, actual) {
+        const baseline = book.current.cpu?.[key] ?? actual
+        book.edit("cpu", key, baseline !== undefined && String(baseline) === String(value)
+            ? (book.current.cpu?.[key] ?? "") : value)
+    }
     readonly property string governor: draft.governor ?? policy("governor") ?? ""
     readonly property string epp: String(draft.epp ?? policy("epp") ?? "")
     readonly property var preferences: ["default", "performance", "balance_performance", "balance_power", "power"]
@@ -34,13 +40,13 @@ GridLayout {
         return Number.isFinite(low) && low > 0 && Number.isFinite(high) && high >= low ? [low,high] : []
     }
     readonly property string issue: {
-        if (draft.epp !== undefined && governor !== "powersave") return "EPP requires Powersave."
-        if (draft.epp !== undefined && !preferences.includes(draft.epp) &&
+        if (governor === "powersave" && draft.epp !== undefined && !preferences.includes(draft.epp) &&
             (!/^\d+$/.test(draft.epp) || Number(draft.epp) > 255)) return "Custom EPP must be 0–255."
-        if (draft.min === undefined && draft.max === undefined) return ""
+        if (pending.min === undefined && pending.max === undefined) return ""
         if (!bounds.length) return "The current range is unavailable."
         for (const id of cores) {
-            const low = draft.min ?? Req.fresh(r[id+"min"]), high = draft.max ?? Req.fresh(r[id+"max"])
+            const low = draft.min ?? book.current.cpu?.min ?? Req.fresh(r[id+"min"])
+            const high = draft.max ?? book.current.cpu?.max ?? Req.fresh(r[id+"max"])
             if (low === undefined || high === undefined) return "Current limits unavailable."
             if (low > high || low < bounds[0] || high > bounds[1]) return "Check floor and ceiling against current limits."
         }
@@ -49,14 +55,22 @@ GridLayout {
     Layout.fillWidth: true
     columns: width >= 940 ? 2 : 1
     columnSpacing: 14
-    rowSpacing: 14
+    rowSpacing: root.compact ? 8 : 14
     ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredWidth: 375
         Layout.alignment: Qt.AlignTop
         spacing: 14
         Card {
-            title: R.label(root.r["cpu.model"])
+            pad: root.compact ? 10 : 16
+            gap: root.compact ? 6 : 10
+            visible: !root.compact
+            title: root.r["cpu.model"]?.value || "Processor"
+            Note {
+                visible: !!root.r["cpu.model"]?.stale
+                text: "Refreshing CPU policy · Adjustments require current limits."
+                color: Jade.amber
+            }
             subtitle: "Cores  " + R.label(root.r["cpu.cores"]) + "  ·  Threads  " + R.label(root.r["cpu.threads"])
                       + "  ·  " + (root.policy("driver") ?? "Driver unavailable")
                       + "\nAMD P-state  " + R.label(root.r["cpu.pstate"])
@@ -69,8 +83,12 @@ GridLayout {
             }
         }
         Card {
-            title: "Power & scheduling"
-            subtitle: "Save only the settings you edit."
+            pad: root.compact ? 10 : 16
+            gap: root.compact ? 6 : 10
+            title: root.compact ? (root.r["cpu.model"]?.value || "Processor") : "Power & scheduling"
+            subtitle: root.r["cpu.model"]?.stale ? "Refreshing CPU policy…"
+                : root.compact ? R.label(root.r["cpu.cores"]) + " cores · " + R.label(root.r["cpu.threads"])
+                    + " threads · " + (root.policy("driver") ?? "Driver unavailable") : "Save only changed fields."
             Note { text: "Governor  ·  " + (root.policy("governor") ?? "Mixed or unavailable") }
             Choice {
                 objectName: "governor"
@@ -78,8 +96,7 @@ GridLayout {
                 labels: ["Performance", "Powersave"]
                 selection: ["performance", "powersave"].indexOf(root.governor)
                 onChosen: i => {
-                    root.change("governor", i ? "powersave" : "performance")
-                    if (!i) root.change("epp", "")
+                    root.change("governor", i ? "powersave" : "performance", root.policy("governor"))
                 }
             }
             Note { text: "Energy performance preference" }
@@ -90,15 +107,15 @@ GridLayout {
                 model: ["Default","Performance","Balance → performance","Balance → power","Power","Custom"]
                 currentIndex: root.eppIndex
                 displayText: currentIndex < 0 ? "Unspecified" : currentText
-                onActivated: i => root.change("epp", i === 5 ? "128" : root.preferences[i])
+                onActivated: i => root.change("epp", i === 5 ? "128" : root.preferences[i], root.policy("epp"))
             }
-            Note { visible: root.governor !== "powersave"; text: "Choose Powersave to edit EPP." }
+            Note { visible: root.governor !== "powersave"; text: "Choose Powersave to edit EPP. Existing preferences remain inactive." }
             Input {
                 objectName: "customEpp"
                 visible: root.eppIndex === 5 && root.governor === "powersave"
                 placeholderText: "Custom EPP · 0–255"
                 value: visible ? (root.epp === " " ? "" : root.epp) : ""
-                onEdited: v => root.change("epp", v || " ")
+                onEdited: v => root.change("epp", v || " ", root.policy("epp"))
             }
             GridLayout {
                 Layout.fillWidth: true
@@ -119,9 +136,10 @@ GridLayout {
                         Choice {
                             Layout.fillWidth: true
                             objectName: "cpu-" + toggle.modelData
+                            enabled: toggle.state >= 0
                             selection: root.draft[toggle.modelData] ?? toggle.state
                             labels: ["Off","On"]
-                            onChosen: i => root.change(toggle.modelData, i)
+                            onChosen: i => root.change(toggle.modelData, i, toggle.state)
                         }
                     }
                 }
@@ -145,7 +163,7 @@ GridLayout {
                         unit: " MHz"
                         current: freq.request ?? freq.actual ?? low
                         valueLabel: freq.request === undefined && freq.actual === undefined ? "Unavailable" : current + unit
-                        onAdjusted: v => root.change(freq.modelData, v)
+                        onAdjusted: v => root.change(freq.modelData, v, freq.actual)
                     }
                     Note {
                         visible: freq.request !== undefined
@@ -157,27 +175,42 @@ GridLayout {
                 text: root.issue || (root.bounds.length ? root.bounds.join("–") + " MHz · Supported range" : "Range unavailable")
                 color: root.issue ? Jade.amber : Jade.muted
             }
-            Actions { group: "cpu"; session: root.session; valid: !root.issue && Object.keys(root.draft).length > 0 }
+            Actions {
+                group: "cpu"; session: root.session; reload: true
+                allowEpp: root.governor === "powersave"
+                valid: !root.issue && Object.keys(root.pending).some(k => k !== "epp" || allowEpp)
+            }
+            SavedRows { book: root.book; group: "cpu" }
         }
         Card {
+            pad: root.compact ? 10 : 16
+            gap: root.compact ? 6 : 10
+            visible: !root.compact
             title: "Logical cores"
             subtitle: "★ Preferred core"
-            Repeater {
-                model: root.cores
-                ColumnLayout {
-                    id: core
-                    required property string modelData
-                    Layout.fillWidth: true
-                    RowLayout {
-                        Note {
-                            text: "CPU " + core.modelData.split(".")[2] +
-                                  (Req.fresh(root.r[core.modelData + "preferred"]) === "Yes" ? "  ★" : "")
-                            color: Jade.text
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width >= 460 ? 4 : width >= 320 ? 3 : 2
+                rowSpacing: 13; columnSpacing: 12
+                Repeater {
+                    model: root.cores
+                    ColumnLayout {
+                        id: core
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Note {
+                                text: "C" + core.modelData.split(".")[2] +
+                                      (Req.fresh(root.r[core.modelData+"preferred"]) === "Yes" ? " ★" : "")
+                                font.pixelSize: 12; color: Jade.text
+                            }
+                            Text { text: R.label(root.r[core.modelData+"load"]); font.pixelSize: 11; color: Jade.mint }
                         }
-                        Text { text: R.label(root.r[core.modelData+"mhz"]); font.pixelSize: 13; color: Jade.blue }
-                        Text { text: R.label(root.r[core.modelData+"load"]); font.pixelSize: 13; color: Jade.mint }
+                        Note { text: R.label(root.r[core.modelData+"mhz"]); font.pixelSize: 12; color: Jade.blue }
+                        Meter { field: root.r[core.modelData+"load"]; Layout.fillWidth: true }
                     }
-                    Meter { field: root.r[core.modelData+"load"]; Layout.fillWidth: true }
                 }
             }
             Note { visible: !root.cores.length; text: "Core readings unavailable" }
@@ -188,8 +221,10 @@ GridLayout {
         Layout.preferredWidth: 728
         Layout.alignment: Qt.AlignTop
         spacing: 14
-        History { session: root.session; objectName: "processorHistory"; processor: true; Layout.fillWidth: true }
+        History { visible: !root.compact; session: root.session; objectName: "processorHistory"; processor: true; Layout.fillWidth: true }
         Card {
+            pad: root.compact ? 10 : 16
+            gap: root.compact ? 6 : 10
             title: "APU telemetry"
             subtitle: R.reportAge(root.session.report)
             GridLayout {
